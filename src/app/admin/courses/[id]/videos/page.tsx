@@ -43,6 +43,7 @@ interface Course {
   thumbnail_url?: string;
   /** 動画ごとのサムネイルを受講者に表示する */
   video_thumbnails_enabled?: boolean;
+  sequential_viewing?: boolean;
 }
 
 interface Video {
@@ -96,6 +97,7 @@ export default function CourseVideosPage() {
   // 動画置き換え用の状態
   const [replacingVideo, setReplacingVideo] = useState<string | null>(null);
   const [savingThumbnailSetting, setSavingThumbnailSetting] = useState(false);
+  const [savingSequentialSetting, setSavingSequentialSetting] = useState(false);
   const [replaceFile, setReplaceFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -162,6 +164,22 @@ export default function CourseVideosPage() {
       return;
     }
     setCourse({ ...course, video_thumbnails_enabled: enabled });
+  };
+
+  // 動画を順番に視聴させる（コース設定）。ON のとき受講者は前の動画を完了するまで次の動画を再生できない
+  const handleToggleSequentialViewing = async (enabled: boolean) => {
+    if (!course) return;
+    setSavingSequentialSetting(true);
+    const { error } = await supabase
+      .from('courses')
+      .update({ sequential_viewing: enabled, updated_at: new Date().toISOString() })
+      .eq('id', courseId);
+    setSavingSequentialSetting(false);
+    if (error) {
+      alert(`設定を保存できませんでした: ${error.message}`);
+      return;
+    }
+    setCourse({ ...course, sequential_viewing: enabled });
   };
 
   const handleDeleteVideo = async (videoId: string) => {
@@ -770,6 +788,20 @@ export default function CourseVideosPage() {
                         onChange={(e) => handleToggleVideoThumbnails(e.target.checked)}
                       />
                       <span>動画ごとのサムネイル</span>
+                    </label>
+                  )}
+                  {course && (
+                    <label
+                      className="flex items-center gap-2 cursor-pointer"
+                      title="ON にすると、受講者は前の動画を最後まで見終える（完了になる）まで次の動画を再生できません。管理者・講師・社労士は対象外です"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={!!course.sequential_viewing}
+                        disabled={savingSequentialSetting}
+                        onChange={(e) => handleToggleSequentialViewing(e.target.checked)}
+                      />
+                      <span>動画を順番に視聴させる</span>
                     </label>
                   )}
                 </div>

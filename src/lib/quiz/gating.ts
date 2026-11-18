@@ -8,6 +8,14 @@
 //     （正答は設定・記録用に保持するが、受講者・管理者とも正誤は表示しない。2026-09-29 仕様変更）
 //   - 提出制クイズ（記述式 または grading_mode='review' の選択式）: essay_reviews に result='passed' がある
 // 解放条件: そのステップより前の全ステップが通過済み（先頭動画は常に解放）
+//
+// 順番ロックが働くコース:
+//   - 公開中の小テストがあるコース（通信制、test_required=true）
+//   - 「動画を順番に視聴させる」（courses.sequential_viewing=true）を ON にしたコース（2026-11-19 追加）。
+//     小テストが無くても、前の動画を完了するまで次の動画を再生できない。
+//   どちらでもないコースは従来どおり好きな順番で視聴できる。
+// 動画の並びは受講者のコース画面と同じ（章があれば 章の順 → 章内の順、章に入っていない動画は最後）。
+// 完了済みの動画は、前に未完了が残っていても見直せる（設定を ON にする前に飛ばして見た分を締め出さない）。
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
@@ -33,6 +41,54 @@ export interface GateState {
   videoPassed: Record<number, boolean>;
   /** 全ステップ通過済みか（テスト必須コースの修了判定に利用） */
   allPassed: boolean;
+  /** このコースで順番ロックが働いているか */
+  gatingActive: boolean;
+}
+
+/**
+ * 動画を受講者のコース画面と同じ順に並べる。
+ * 章があるコースは 章の順 → 章内の順（chapter_videos.display_order）、章に入っていない動画は最後に order_index 順。
+ * 章が無いコースは order_index 順のまま。
+ */
+async function sortVideosInDisplayOrder<T extends { id: number }>(
+  admin: SupabaseClient,
+  courseId: number,
+  videoList: T[]
+): Promise<T[]> {
+  const { data: chapters } = await admin
+    .from('chapters')
+    .select('id, display_order')
+    .eq('course_id', courseId)
+    .order('display_order', { ascending: true });
+  if (!chapters || chapters.length === 0) return videoList;
+
+  const chapterPos = new Map<unknown, number>();
+  chapters.forEach((c, i) => chapterPos.set(c.id, i));
+  const { data: links } = await admin
+    .from('chapter_videos')
+    .select('chapter_id, video_id, display_order')
+    .in('chapter_id', chapters.map((c) => c.id));
+
+  // 動画ごとの並びキー [章の位置, 章内の順]。複数の章に入っている動画は先に出てくる章で数える
+  const key = new Map<number, [number, number]>();
+  for (const l of links || []) {
+    const pos = chapterPos.get(l.chapter_id);
+    if (pos === undefined) continue;
+    const k: [number, number] = [pos, l.display_order || 0];
+    const cur = key.get(l.video_id);
+    if (!cur || k[0] < cur[0] || (k[0] === cur[0] && k[1] < cur[1])) key.set(l.video_id, k);
+  }
+
+  const baseIndex = new Map<number, number>();
+  videoList.forEach((v, i) => baseIndex.set(v.id, i));
+  return [...videoList].sort((a, b) => {
+    const ka = key.get(a.id);
+    const kb = key.get(b.id);
+    if (ka && kb) return ka[0] - kb[0] || ka[1] - kb[1] || baseIndex.get(a.id)! - baseIndex.get(b.id)!;
+    if (ka) return -1;
+    if (kb) return 1;
+    return baseIndex.get(a.id)! - baseIndex.get(b.id)!;
+  });
 }
 
 export async function computeGateState(
@@ -48,17 +104,23 @@ export async function computeGateState(
     .eq('status', 'active')
     .not('file_url', 'is', null)
     .order('order_index', { ascending: true });
-  const videoList = (videos || []).filter((v) => v.file_url);
+  const videoList = await sortVideosInDisplayOrder(
+    admin,
+    courseId,
+    (videos || []).filter((v) => v.file_url)
+  );
 
   // 2. コース設定（test_required = 通信制モードの ON/OFF マスタースイッチ）
   //    OFF のコースでは小テストを一切扱わない（＝従来どおり任意順で視聴可能）。
   //    これにより「小テストなしコース」は現行環境と完全に同一挙動になる（受入条件#7）。
   const { data: course } = await admin
     .from('courses')
-    .select('test_required')
+    .select('*')
     .eq('id', courseId)
     .single();
   const testEnabled = course?.test_required === true;
+  // 「動画を順番に視聴させる」。列が無い DB（migration 未適用）では undefined になり OFF 扱い
+  const sequentialViewing = course?.sequential_viewing === true;
 
   // 3. 公開クイズ（test_required=true のコースのみ対象）
   const { data: quizzes } = testEnabled
@@ -174,7 +236,8 @@ export async function computeGateState(
   //   これにより「小テストを設定していない従来コース」は今までどおり任意順で視聴できる。
   //   小テストが公開されているコース（＝通信制対応コース）でのみ、
   //   「直前までの動画完了＋配置済み小テスト全通過」の厳格ゲートが有効になる。
-  const gatingActive = quizList.length > 0;
+  //   「動画を順番に視聴させる」を ON にしたコースは、小テストが無くても同じゲートをかける。
+  const gatingActive = quizList.length > 0 || sequentialViewing;
 
   if (!gatingActive) {
     for (const step of steps) step.unlocked = true;
@@ -191,6 +254,11 @@ export async function computeGateState(
         firstUnpassedTitle =
           step.type === 'quiz' ? `「${step.title}」` : `動画「${step.title}」`;
         prevAllPassed = false;
+      }
+      // 完了済みの動画は見直せる
+      if (step.type === 'video' && step.passed && !step.unlocked) {
+        step.unlocked = true;
+        step.lockReason = undefined;
       }
     }
   }
@@ -209,5 +277,5 @@ export async function computeGateState(
 
   const allPassed = steps.length > 0 && steps.every((s) => s.passed);
 
-  return { steps, videoUnlocked, quizUnlocked, quizPassed, videoPassed, allPassed };
+  return { steps, videoUnlocked, quizUnlocked, quizPassed, videoPassed, allPassed, gatingActive };
 }

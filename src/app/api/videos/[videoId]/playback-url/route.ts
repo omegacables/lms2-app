@@ -36,13 +36,14 @@ export async function POST(
     return NextResponse.json({ error: '動画が見つかりません' }, { status: 404 });
   }
 
-  // 指導者／管理者はゲートをバイパス（プレビュー用）
+  // 指導者／管理者／社労士はゲートをバイパス（プレビュー・確認用）
   const { data: profile } = await admin
     .from('user_profiles')
     .select('role')
     .eq('id', user.id)
     .single();
-  const isStaff = profile?.role === 'admin' || profile?.role === 'instructor';
+  const isStaff =
+    profile?.role === 'admin' || profile?.role === 'instructor' || profile?.role === 'labor_consultant';
 
   if (!isStaff) {
     if (video.status !== 'active') {

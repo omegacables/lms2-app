@@ -60,6 +60,12 @@ export default function CourseDetailPage() {
   const [totalVideoCount, setTotalVideoCount] = useState<number>(0);
   // 学習パス（動画＋小テスト）の解放・通過状況
   const [quizSteps, setQuizSteps] = useState<QuizStep[]>([]);
+  // 動画ごとの解放状況（順番ロック）。取得できるまでは空＝ロック表示なし（再生可否はサーバー側でも判定する）
+  const [videoLocks, setVideoLocks] = useState<Record<string, { unlocked: boolean; reason?: string }>>({});
+  const videoLock = (videoId: number) => {
+    const g = videoLocks[String(videoId)];
+    return g && !g.unlocked ? g : null;
+  };
 
   useEffect(() => {
     if (courseId && user) {
@@ -77,6 +83,7 @@ export default function CourseDetailPage() {
       if (!res.ok) return;
       const json = await res.json();
       setQuizSteps((json.steps || []).filter((s: QuizStep) => s.type === 'quiz'));
+      setVideoLocks(json.videoUnlocked || {});
     } catch {
       // 学習パス取得失敗時は小テストを表示しないだけ（動画一覧は従来どおり表示）
     }
@@ -323,7 +330,7 @@ export default function CourseDetailPage() {
         </div>
       );
       // スマートフォンは上に大きく、タブレット以上は左に並べる
-      return video.status === 'active' ? (
+      return video.status === 'active' && !videoLock(video.id) ? (
         <Link href={`/courses/${courseId}/videos/${video.id}`} className="w-full sm:w-auto flex-shrink-0" tabIndex={-1} aria-hidden="true">
           {thumbnail}
         </Link>
@@ -584,9 +591,23 @@ export default function CourseDetailPage() {
                                 {progress > 0 ? `${progress}% 完了` : '未開始'}
                               </div>
                             </div>
+                            {videoLock(video.id) && (
+                              <p className="mt-1 text-xs sm:text-sm text-gray-500 dark:text-gray-400">
+                                未解放（先に{videoLock(video.id)!.reason || '前の動画'}を完了）
+                              </p>
+                            )}
                           </div>
 
-                          {video.status === 'active' ? (
+                          {videoLock(video.id) ? (
+                            <Button
+                              size="sm"
+                              disabled
+                              className="whitespace-nowrap text-xs sm:text-sm px-2 sm:px-4 bg-gray-400 cursor-not-allowed"
+                            >
+                              <LockClosedIcon className="w-3 h-3 sm:w-4 sm:h-4 mr-1" />
+                              未解放
+                            </Button>
+                          ) : video.status === 'active' ? (
                             <Link href={`/courses/${courseId}/videos/${video.id}`} className="flex-shrink-0">
                               <Button size="sm" className={`whitespace-nowrap text-xs sm:text-sm px-2 sm:px-4 ${
                                 status === 'completed' ? 'bg-green-600 hover:bg-green-700' :
@@ -697,9 +718,23 @@ export default function CourseDetailPage() {
                                   {progress > 0 ? `${progress}% 完了` : '未開始'}
                                 </div>
                               </div>
+                              {videoLock(video.id) && (
+                                <p className="mt-1 text-xs sm:text-sm text-gray-500 dark:text-gray-400">
+                                  未解放（先に{videoLock(video.id)!.reason || '前の動画'}を完了）
+                                </p>
+                              )}
                             </div>
 
-                            {video.status === 'active' ? (
+                            {videoLock(video.id) ? (
+                              <Button
+                                size="sm"
+                                disabled
+                                className="whitespace-nowrap text-xs sm:text-sm px-2 sm:px-4 bg-gray-400 cursor-not-allowed"
+                              >
+                                <LockClosedIcon className="w-3 h-3 sm:w-4 sm:h-4 mr-1" />
+                                未解放
+                              </Button>
+                            ) : video.status === 'active' ? (
                               <Link href={`/courses/${courseId}/videos/${video.id}`} className="flex-shrink-0">
                                 <Button size="sm" className={`whitespace-nowrap text-xs sm:text-sm px-2 sm:px-4 ${
                                   status === 'completed' ? 'bg-green-600 hover:bg-green-700' :
