@@ -6,10 +6,10 @@
 //    （文体や長さから正誤を推測できないようにするため）
 //  * 表示順もシャッフルする
 //  * どの表示位置がどのパターンかは quiz_choice_sets にだけ保存し、受講者には渡さない
-//  * Gemini が使えない・失敗したときは、パターンの文言をそのまま（シャッフルして）提示する
+//  * AI（Claude / Gemini）が使えない・失敗したときは、パターンの文言をそのまま（シャッフルして）提示する
 
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { GeminiTimeoutError, geminiGenerateJSON, geminiModelName, isGeminiConfigured } from '@/lib/ai/gemini';
+import { AITimeoutError, aiGenerateJSON, aiModelName, isAIConfigured } from '@/lib/ai/llm';
 
 export interface ChoiceOption {
   pattern_index: number;
@@ -91,7 +91,7 @@ ${q.explanation ? `（参考：正しい考え方）${q.explanation}` : ''}
 {"answers":[{"pattern":0,"text":"..."},{"pattern":1,"text":"..."}]}`;
 
   // 受講者を待たせないよう思考は最小にする
-  const out = await geminiGenerateJSON(prompt, { purpose: 'generation', temperature: 1.0, thinking: 'minimal' });
+  const out = await aiGenerateJSON(prompt, { purpose: 'generation', temperature: 1.0, thinking: 'minimal' });
   const answers: any[] = Array.isArray(out?.answers) ? out.answers : [];
 
   const byPattern = new Map<number, string>();
@@ -111,7 +111,7 @@ ${q.explanation ? `（参考：正しい考え方）${q.explanation}` : ''}
 async function buildOptions(questions: QuestionForGeneration[]): Promise<{ options: ChoiceSetOptions; generator: string }> {
   const writer = pick(WRITER_PROFILES);
   const lengthRange = pick(LENGTH_RANGES);
-  const useAi = isGeminiConfigured();
+  const useAi = isAIConfigured();
   let fellBack = !useAi;
 
   const results = await Promise.all(
@@ -124,7 +124,7 @@ async function buildOptions(questions: QuestionForGeneration[]): Promise<{ optio
           return await generateForQuestion(q, writer, lengthRange);
         } catch (e) {
           console.error(`[choiceSets] 回答文の生成に失敗 (question ${q.id}, try ${attempt + 1}):`, e);
-          if (e instanceof GeminiTimeoutError) break;
+          if (e instanceof AITimeoutError) break;
         }
       }
       fellBack = true;
@@ -137,7 +137,7 @@ async function buildOptions(questions: QuestionForGeneration[]): Promise<{ optio
     options[String(q.id)] = shuffle(results[i]);
   });
 
-  const generator = useAi ? `${geminiModelName('generation')}${fellBack ? '+fallback' : ''}` : 'fallback';
+  const generator = useAi ? `${aiModelName('generation')}${fellBack ? '+fallback' : ''}` : 'fallback';
   return { options, generator };
 }
 

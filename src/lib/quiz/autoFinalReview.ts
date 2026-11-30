@@ -6,7 +6,7 @@
 // 作成に失敗したときは添削待ちのまま残り、講師が添削画面から返却できる。
 
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { isGeminiConfigured } from '@/lib/ai/gemini';
+import { isAIConfigured } from '@/lib/ai/llm';
 import { issueCertificateIfEligible } from '@/lib/certificate/issue';
 import { notifyUsers } from '@/lib/notify';
 import { draftSubmissionReview } from '@/lib/quiz/reviewDraft';
@@ -43,7 +43,7 @@ export async function generateFinalAutoReview(
   userId: string
 ): Promise<{ ok: boolean; error?: string }> {
   try {
-    if (!isGeminiConfigured()) return { ok: false, error: 'AI が未設定です（GEMINI_API_KEY）' };
+    if (!isAIConfigured()) return { ok: false, error: 'AI が未設定です（ANTHROPIC_API_KEY または GEMINI_API_KEY）' };
 
     const { data: quiz } = await admin
       .from('quizzes')

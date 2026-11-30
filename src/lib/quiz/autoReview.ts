@@ -7,7 +7,7 @@
 // - AI が作成した元の内容は ai_question_reviews / ai_review_comment に残す。
 
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { geminiGenerateJSON, geminiModelName, isGeminiConfigured } from '@/lib/ai/gemini';
+import { aiGenerateJSON, aiModelName, isAIConfigured } from '@/lib/ai/llm';
 import { draftRedPen } from '@/lib/quiz/redpenDraft';
 import { normalizeMarkup, type RedPenSegment } from '@/lib/quiz/redpen';
 import { aiInstructorLabel, resolveCourseAiInstructor } from '@/lib/quiz/aiInstructors';
@@ -102,8 +102,8 @@ export async function generateQuizAutoReview(
   userId: string
 ): Promise<{ ok: boolean; error?: string }> {
   try {
-    if (!isGeminiConfigured()) {
-      await markFailed(admin, quizId, userId, 'AI が未設定です（GEMINI_API_KEY）');
+    if (!isAIConfigured()) {
+      await markFailed(admin, quizId, userId, 'AI が未設定です（ANTHROPIC_API_KEY または GEMINI_API_KEY）');
       return { ok: false, error: 'AI が未設定です' };
     }
 
@@ -185,7 +185,7 @@ export async function generateQuizAutoReview(
         const summaryLines = targets
           .map((t, i) => `問${i + 1}. ${t.q.question_text}\n回答: ${t.text}\n講評: ${reviews[i].comment || ''}`)
           .join('\n\n');
-        const out = await geminiGenerateJSON(
+        const out = await aiGenerateJSON(
           `あなたは企業研修の講師です。受講者が小テストに回答しました。設問ごとの講評をもとに、全体へのコメントを書いてください。
 
 コース名: ${course?.title || ''}
@@ -216,7 +216,7 @@ ${summaryLines}
         review_comment: overall,
         ai_question_reviews: reviews,
         ai_review_comment: overall,
-        model: geminiModelName('review'),
+        model: aiModelName('review'),
         ai_instructor_id: instructor?.id ?? null,
         ai_instructor_name: instructor?.name ?? null,
         error: null,

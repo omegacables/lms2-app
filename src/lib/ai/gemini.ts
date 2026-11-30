@@ -1,5 +1,5 @@
 // Google Gemini 呼び出しの共通ヘルパー（サーバー専用）。
-// 環境変数 GEMINI_API_KEY が必要。
+// 環境変数 GEMINI_API_KEY が必要。呼び出し側は lib/ai/llm.ts の aiGenerateJSON を使う（Claude と切り替えられる）。
 //
 // モデルは用途ごとに切り替えられる（上から優先）:
 //   回答文生成（受講者がテストを開くたびに呼ぶ。速さ・安定性重視）… GEMINI_MODEL_GENERATION → GEMINI_MODEL → gemini-2.5-flash
@@ -13,10 +13,10 @@
 // Gemini 3 系は思考量を thinkingLevel で指定し、temperature は既定値（1.0）のまま使うことが推奨されているため、
 // モデルの世代に応じてリクエストの形を変える。
 
-export type GeminiPurpose = 'generation' | 'review';
+import { AITimeoutError, type AIGenerateOptions, type AIPurpose, type ThinkingEffort } from './types';
 
-/** 思考量。'default' はモデルの既定に任せる */
-export type ThinkingEffort = 'minimal' | 'low' | 'medium' | 'high' | 'default';
+export type GeminiPurpose = AIPurpose;
+export type { ThinkingEffort };
 
 /** 応答待ちの上限（ms）。回答文生成は受講者を待たせるので短め */
 const DEFAULT_TIMEOUT_MS: Record<GeminiPurpose, number> = {
@@ -24,9 +24,11 @@ const DEFAULT_TIMEOUT_MS: Record<GeminiPurpose, number> = {
   review: 120_000,
 };
 
-export class GeminiTimeoutError extends Error {
+/** Claude と同じ AITimeoutError として扱えるようにする */
+export class GeminiTimeoutError extends AITimeoutError {
   constructor(model: string, ms: number) {
-    super(`Gemini API がタイムアウトしました (${model}, ${ms}ms)`);
+    super(model, ms);
+    this.message = `Gemini API がタイムアウトしました (${model}, ${ms}ms)`;
     this.name = 'GeminiTimeoutError';
   }
 }
@@ -68,13 +70,7 @@ function thinkingConfigFor(model: string, effort: ThinkingEffort): Record<string
   return { thinkingBudget: budgets[effort] };
 }
 
-interface GenerateOptions {
-  purpose: GeminiPurpose;
-  /** Gemini 2.5 系でのみ使う（3 系は既定の 1.0 のまま） */
-  temperature?: number;
-  thinking?: ThinkingEffort;
-  timeoutMs?: number;
-}
+type GenerateOptions = AIGenerateOptions;
 
 async function callModel(model: string, prompt: string, opts: GenerateOptions): Promise<any> {
   const key = process.env.GEMINI_API_KEY;

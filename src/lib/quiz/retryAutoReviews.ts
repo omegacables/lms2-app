@@ -12,7 +12,7 @@ import { generateFinalAutoReview } from '@/lib/quiz/autoFinalReview';
 
 /** 提出・回答の直後は、提出時の自動添削がまだ動いている可能性があるので対象にしない */
 const RECENT_MS = 10 * 60 * 1000;
-/** 同時に作成する件数（1件で Gemini を2〜3回呼ぶ） */
+/** 同時に作成する件数（1件で AI を2〜3回呼ぶ） */
 const CONCURRENCY = 5;
 /** 連続でこの件数失敗したら、API の上限や設定の問題とみなして中断する */
 const MAX_CONSECUTIVE_FAILURES = 5;

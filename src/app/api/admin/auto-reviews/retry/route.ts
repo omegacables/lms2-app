@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireRole } from '@/lib/auth/requireAdmin';
 import { createAdminSupabaseClient } from '@/lib/database/supabase';
-import { isGeminiConfigured } from '@/lib/ai/gemini';
+import { isAIConfigured } from '@/lib/ai/llm';
 import { countTargets, findRetryTargets, retryFailedAutoReviews } from '@/lib/quiz/retryAutoReviews';
 
 export const runtime = 'nodejs';
@@ -18,7 +18,7 @@ export async function GET(request: NextRequest) {
 
   const admin = createAdminSupabaseClient();
   const counts = countTargets(await findRetryTargets(admin));
-  return NextResponse.json({ counts, ai_configured: isGeminiConfigured() });
+  return NextResponse.json({ counts, ai_configured: isAIConfigured() });
 }
 
 // POST /api/admin/auto-reviews/retry
@@ -27,8 +27,8 @@ export async function POST(request: NextRequest) {
   const auth = await requireRole(request, ['admin', 'instructor']);
   if (!auth.ok) return auth.response;
 
-  if (!isGeminiConfigured()) {
-    return NextResponse.json({ error: 'AI が未設定です（GEMINI_API_KEY）' }, { status: 400 });
+  if (!isAIConfigured()) {
+    return NextResponse.json({ error: 'AI が未設定です（ANTHROPIC_API_KEY または GEMINI_API_KEY）' }, { status: 400 });
   }
 
   const admin = createAdminSupabaseClient();

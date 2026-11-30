@@ -1,7 +1,7 @@
-// 赤ペン添削の下書きを Gemini で生成する（サーバー専用）。
+// 赤ペン添削の下書きを AI（Claude または Gemini）で生成する（サーバー専用）。
 // 返却の最終確定は必ず講師が行う。署名（講師名）は表示時に返却した講師の名前を付けるので、AI には書かせない。
 
-import { geminiGenerateJSON } from '@/lib/ai/gemini';
+import { aiGenerateJSON } from '@/lib/ai/llm';
 import { normalizeMarkup, type RedPenSegment } from '@/lib/quiz/redpen';
 
 export interface RedPenDraftInput {
@@ -68,7 +68,7 @@ export async function draftRedPen(i: RedPenDraftInput): Promise<RedPenDraft> {
   const prompt = buildRedPenPrompt(i);
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const out = await geminiGenerateJSON(prompt, { purpose: 'review', temperature: 0.7 });
+      const out = await aiGenerateJSON(prompt, { purpose: 'review', temperature: 0.7 });
       const markup = normalizeMarkup(i.answerText, out?.segments);
       if (!markup) throw new Error('赤ペンの区切りが回答文と一致しません');
       return {

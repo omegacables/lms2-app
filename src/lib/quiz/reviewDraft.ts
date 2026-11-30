@@ -6,7 +6,7 @@
 // 署名（講師名）は表示時に付けるので、AI には書かせない。正誤（正解／不正解）は表示しない仕様のため付けない。
 
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { geminiGenerateJSON } from '@/lib/ai/gemini';
+import { aiGenerateJSON } from '@/lib/ai/llm';
 import { draftRedPen } from '@/lib/quiz/redpenDraft';
 import type { RedPenSegment } from '@/lib/quiz/redpen';
 
@@ -125,7 +125,7 @@ ${qaText}
   "explanation": "解説（各設問で押さえるべきポイント）",
   "result": "passed" または "needs_revision"
 }`;
-    const draft = await geminiGenerateJSON(prompt, { purpose: 'review', temperature: 0.8 });
+    const draft = await aiGenerateJSON(prompt, { purpose: 'review', temperature: 0.8 });
     return {
       comment: String(draft.comment || ''),
       explanation: String(draft.explanation || ''),
