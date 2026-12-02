@@ -12,6 +12,7 @@ import { AutoQuestionReview, AutoReviewSummary, type AutoReviewData } from '@/co
 import { supabase } from '@/lib/database/supabase';
 import type { RedPenSegment } from '@/lib/quiz/redpen';
 import { fetchLearningPathSteps, findNextStep, isFinalTest, stepHref } from '@/lib/quiz/nextStep';
+import { checkAndGenerateCertificate } from '@/lib/certificate/autoGenerateCertificate';
 import { CheckCircleIcon, XCircleIcon, ClockIcon } from '@heroicons/react/24/solid';
 
 interface StudentQuestion {
@@ -92,8 +93,12 @@ export default function QuizPage() {
   const [selections, setSelections] = useState<Record<number, number>>({});
   const [submitting, setSubmitting] = useState(false);
   const [justAnswered, setJustAnswered] = useState(false);
-  // 通過後に進む先（次の動画・次のテスト・受講完了ページ）。決まるまでは null
+  // 通過後に進む先（次の動画・次のテスト・修了証）。進む先が無ければ null
   const [nextAction, setNextAction] = useState<{ href: string; label: string } | null>(null);
+  // 進む先を確認し終えたか（確認中に別の案内が一瞬出ないよう、終わるまで案内を出さない）
+  const [nextChecked, setNextChecked] = useState(false);
+  // コースを最後まで終えたときの案内
+  const [finishedMessage, setFinishedMessage] = useState<string | null>(null);
 
   const generated = quiz?.answer_style === 'generated';
 
@@ -185,11 +190,17 @@ export default function QuizPage() {
   // 通過したら、学習パス（動画と小テストの並び）から次に進む先を決める
   useEffect(() => {
     setNextAction(null);
+    setNextChecked(false);
+    setFinishedMessage(null);
     if (!passed) return;
     let cancelled = false;
     (async () => {
       const steps = await fetchLearningPathSteps(courseId);
-      if (cancelled || !steps) return;
+      if (cancelled) return;
+      if (!steps) {
+        setNextChecked(true);
+        return;
+      }
       const next = findNextStep(steps, { type: 'quiz', id: quizId });
       if (next && next.unlocked) {
         setNextAction({
@@ -197,9 +208,19 @@ export default function QuizPage() {
           label: next.type === 'video' ? '次の動画へ進む' : isFinalTest(next) ? '最終テストへ進む' : '次の小テストへ進む',
         });
       } else if (next === null && steps.every((s) => s.passed)) {
-        // 最後のテストまで終えた
-        setNextAction({ href: `/courses/${courseId}/complete`, label: '受講完了ページへ' });
+        // 最後のテストまで終えた。修了証があることを確かめてから案内する（発行済みなら何もしない）
+        const { data: { session } } = await supabase.auth.getSession();
+        const cert = session ? await checkAndGenerateCertificate(session.user.id, courseId) : null;
+        if (cancelled) return;
+        if (cert?.certificateId) {
+          setFinishedMessage('お疲れさまでした！修了証を確認してください。');
+          setNextAction({ href: '/certificates', label: '修了証を確認する' });
+        } else {
+          setFinishedMessage('お疲れさまでした！コースのすべての動画とテストを完了しました。');
+          setNextAction({ href: `/courses/${courseId}/complete`, label: '受講完了ページへ' });
+        }
       }
+      setNextChecked(true);
     })();
     return () => {
       cancelled = true;
@@ -470,9 +491,11 @@ export default function QuizPage() {
               )}
 
               {/* 通過後の案内（回答直後、または次に進む先があるとき） */}
-              {passed && (justAnswered || nextAction) && (
+              {passed && nextChecked && (justAnswered || nextAction) && (
                 <div className="mt-6 p-4 rounded-lg border border-green-300 bg-green-50 text-green-800">
-                  {reviewMode
+                  {finishedMessage
+                    ? finishedMessage
+                    : reviewMode
                     ? 'このテストは合格です。'
                     : justAnswered
                     ? '回答を送信しました。次のステップに進めます。'
