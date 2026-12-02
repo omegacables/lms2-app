@@ -10,7 +10,7 @@ import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { Button } from '@/components/ui/Button';
 import { supabase } from '@/lib/database/supabase';
 import { generateUUID } from '@/lib/utils/uuid';
-import { buildMediaUrl, warmUpMediaUrl } from '@/lib/utils/mediaUrl';
+import { buildMediaUrl, directPlaybackUrl, warmUpMediaUrl } from '@/lib/utils/mediaUrl';
 import { useAuth } from '@/stores/auth';
 import {
   ChevronLeftIcon,
@@ -133,7 +133,8 @@ export default function CourseLearnPage() {
           return;
         }
         if (!res.ok || !json.allowed) {
-          setPlaybackUrl(fileUrl);
+          // 予期しない失敗時は file_url を直接試す（R2 配信なら同じパスの R2 URL に読み替える）
+          setPlaybackUrl(directPlaybackUrl(fileUrl));
           return;
         }
         const resolvedPath: string | null = json.path;
@@ -147,7 +148,7 @@ export default function CourseLearnPage() {
           setPlaybackUrl(json.signedUrl);
         }
       } catch {
-        if (!cancelled) setPlaybackUrl(fileUrl);
+        if (!cancelled) setPlaybackUrl(directPlaybackUrl(fileUrl));
       }
     })();
     return () => {

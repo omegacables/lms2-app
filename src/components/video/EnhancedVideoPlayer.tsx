@@ -235,6 +235,7 @@ export function EnhancedVideoPlayer({
     recoveryResumePosRef.current = null;
     lastBufferedEndRef.current = 0;
     lastBufferGrowthAtRef.current = Date.now();
+    waitingSinceRef.current = null;
   }, [videoUrl]);
 
   // 再生の復旧を試みる：位置を記憶して読み直す。
@@ -628,6 +629,8 @@ export function EnhancedVideoPlayer({
 
   // 動画終了時
   const handleEnded = async () => {
+    // 全画面のまま終わると、終了後の案内（小テスト・次の動画へ）が全画面の裏に隠れるので解除する
+    exitFullscreen();
     // 動画終了時に進捗を保存（完了として）
     saveProgress();
     if (onComplete) {
@@ -640,6 +643,30 @@ export function EnhancedVideoPlayer({
   const handleRewind = () => {
     if (videoRef.current) {
       videoRef.current.currentTime = Math.max(0, videoRef.current.currentTime - 5);
+    }
+  };
+
+  // 全画面を解除する（全画面でなければ何もしない）
+  const exitFullscreen = () => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element;
+      webkitExitFullscreen?: () => Promise<void>;
+    };
+    // iOS Safari は <video> 要素だけが全画面になる
+    const videoEl = videoRef.current as (HTMLVideoElement & {
+      webkitDisplayingFullscreen?: boolean;
+      webkitExitFullscreen?: () => void;
+    }) | null;
+    try {
+      if (doc.fullscreenElement) {
+        doc.exitFullscreen().catch(() => {});
+      } else if (doc.webkitFullscreenElement && doc.webkitExitFullscreen) {
+        doc.webkitExitFullscreen();
+      } else if (videoEl?.webkitDisplayingFullscreen && videoEl.webkitExitFullscreen) {
+        videoEl.webkitExitFullscreen();
+      }
+    } catch (err) {
+      console.error('Fullscreen error:', err);
     }
   };
 
@@ -951,6 +978,8 @@ export function EnhancedVideoPlayer({
 
       if (document.hidden) {
         // ページが非表示になる時
+        // 非表示のあいだはブラウザが読み込みや再生を保留することがあるので、それまでの読み込み待ちは記録しない
+        waitingSinceRef.current = null;
         if (duration > 0 && currentTime > 0) {
           const isPlayingNow = !video.paused;
           wasPlayingBeforeBlurRef.current = isPlayingNow;
@@ -1192,6 +1221,9 @@ export function EnhancedVideoPlayer({
         onPause={() => {
           setIsPlaying(false);
           setShowControls(true);
+          // 一時停止中は読み込み待ちに数えない（数えると、待ちの途中で止めてから再開するまでの時間が
+          // 「0分で数十分の読み込み待ち」として記録されていた）
+          waitingSinceRef.current = null;
           // 一時停止時に進捗を保存
           saveProgress();
         }}

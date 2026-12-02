@@ -11,6 +11,7 @@ import { RedPenView } from '@/components/quiz/RedPenView';
 import { AutoQuestionReview, AutoReviewSummary, type AutoReviewData } from '@/components/quiz/AutoReview';
 import { supabase } from '@/lib/database/supabase';
 import type { RedPenSegment } from '@/lib/quiz/redpen';
+import { fetchLearningPathSteps, findNextStep, isFinalTest, stepHref } from '@/lib/quiz/nextStep';
 import { CheckCircleIcon, XCircleIcon, ClockIcon } from '@heroicons/react/24/solid';
 
 interface StudentQuestion {
@@ -91,6 +92,8 @@ export default function QuizPage() {
   const [selections, setSelections] = useState<Record<number, number>>({});
   const [submitting, setSubmitting] = useState(false);
   const [justAnswered, setJustAnswered] = useState(false);
+  // 通過後に進む先（次の動画・次のテスト・受講完了ページ）。決まるまでは null
+  const [nextAction, setNextAction] = useState<{ href: string; label: string } | null>(null);
 
   const generated = quiz?.answer_style === 'generated';
 
@@ -178,6 +181,30 @@ export default function QuizPage() {
     }, 5000);
     return () => clearTimeout(timer);
   }, [autoReview, quizId]);
+
+  // 通過したら、学習パス（動画と小テストの並び）から次に進む先を決める
+  useEffect(() => {
+    setNextAction(null);
+    if (!passed) return;
+    let cancelled = false;
+    (async () => {
+      const steps = await fetchLearningPathSteps(courseId);
+      if (cancelled || !steps) return;
+      const next = findNextStep(steps, { type: 'quiz', id: quizId });
+      if (next && next.unlocked) {
+        setNextAction({
+          href: stepHref(courseId, next),
+          label: next.type === 'video' ? '次の動画へ進む' : isFinalTest(next) ? '最終テストへ進む' : '次の小テストへ進む',
+        });
+      } else if (next === null && steps.every((s) => s.passed)) {
+        // 最後のテストまで終えた
+        setNextAction({ href: `/courses/${courseId}/complete`, label: '受講完了ページへ' });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [passed, courseId, quizId]);
 
   // 回答済みか（旧APIの solved も同じ意味）
   const isAnswered = (q: StudentQuestion) => q.answered ?? q.solved;
@@ -442,12 +469,23 @@ export default function QuizPage() {
                 </div>
               )}
 
-              {/* 回答直後（小テスト） */}
-              {!reviewMode && justAnswered && passed && (
+              {/* 通過後の案内（回答直後、または次に進む先があるとき） */}
+              {passed && (justAnswered || nextAction) && (
                 <div className="mt-6 p-4 rounded-lg border border-green-300 bg-green-50 text-green-800">
-                  回答を送信しました。次のステップに進めます。
-                  <div className="mt-3">
-                    <Link href={`/courses/${courseId}`}><Button size="sm">コースに戻って続ける</Button></Link>
+                  {reviewMode
+                    ? 'このテストは合格です。'
+                    : justAnswered
+                    ? '回答を送信しました。次のステップに進めます。'
+                    : '回答済みです。次のステップに進めます。'}
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {nextAction && (
+                      <Link href={nextAction.href}><Button size="sm">{nextAction.label}</Button></Link>
+                    )}
+                    <Link href={`/courses/${courseId}`}>
+                      <Button size="sm" variant={nextAction ? 'outline' : 'primary'}>
+                        {nextAction ? 'コースに戻る' : 'コースに戻って続ける'}
+                      </Button>
+                    </Link>
                   </div>
                 </div>
               )}

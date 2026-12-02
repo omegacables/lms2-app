@@ -84,11 +84,15 @@ export async function issueCertificateIfEligible(
     if (!gate.allPassed) {
       return { ok: false, reason: '小テスト・最終テストが未完了です（全通過＋添削合格が必要）' };
     }
-    // 最終添削合格日を完了日として考慮（動画完了より後になり得る）
+    // 最終添削合格日を完了日として考慮（動画完了より後になり得る）。
+    // このコースのテストの添削だけを見る（以前は別のコースの合格日まで拾っていた）
+    const { data: courseQuizzes } = await admin.from('quizzes').select('id').eq('course_id', courseId);
+    const courseQuizIds = (courseQuizzes || []).map((q) => q.id);
     const { data: passedReviews } = await admin
       .from('essay_reviews')
       .select('reviewed_at')
       .eq('user_id', userId)
+      .in('quiz_id', courseQuizIds)
       .eq('result', 'passed')
       .order('reviewed_at', { ascending: false })
       .limit(1);

@@ -12,7 +12,8 @@ import { supabase } from '@/lib/database/supabase';
 import { useAuth } from '@/stores/auth';
 import { EnhancedVideoPlayer } from '@/components/video/EnhancedVideoPlayer';
 import { generateUUID } from '@/lib/utils/uuid';
-import { buildMediaUrl, warmUpMediaUrl } from '@/lib/utils/mediaUrl';
+import { buildMediaUrl, directPlaybackUrl, warmUpMediaUrl } from '@/lib/utils/mediaUrl';
+import { fetchLearningPathSteps, findNextStep, isFinalTest, stepHref } from '@/lib/quiz/nextStep';
 import type { Tables } from '@/lib/database/supabase';
 import {
   DocumentTextIcon,
@@ -44,6 +45,12 @@ type VideoResource = {
   created_at: string;
 };
 
+// 視聴完了後に進む先（小テスト・最終テスト・次の動画）
+type NextTarget = {
+  href: string;
+  title: string;
+  label: '小テスト' | '最終テスト' | '次の動画';
+};
 
 export default function VideoPlayerPage() {
   const params = useParams();
@@ -66,10 +73,13 @@ export default function VideoPlayerPage() {
   const [hasCompletedBefore, setHasCompletedBefore] = useState(false);
   const [lastPosition, setLastPosition] = useState<number>(0);
 
-  // 動画完了時の「次の動画へ」自動遷移
-  const [nextVideoTarget, setNextVideoTarget] = useState<Video | null>(null);
+  // 動画完了時の自動遷移（直後に小テストがあれば小テストへ、無ければ次の動画へ）。
+  // showNextOverlay が true で nextTarget が null の間は、進む先を確認している途中
+  const [nextTarget, setNextTarget] = useState<NextTarget | null>(null);
   const [nextCountdown, setNextCountdown] = useState(5);
   const [showNextOverlay, setShowNextOverlay] = useState(false);
+  // 完了後の確認の途中で別の動画へ移ったら、古い確認の結果を捨てるための番号
+  const completeRunRef = useRef(0);
 
   const [playbackUrl, setPlaybackUrl] = useState<string>('');
   // 同一ドメイン経由の配信URL（社内フィルタ等でSupabase直アクセスが遮断される場合の復旧用）
@@ -137,6 +147,8 @@ export default function VideoPlayerPage() {
       setSameOriginUrl('');
       return;
     }
+    // 再生URLが決まるまでプレイヤーは出さない（前の動画のURLや file_url を読ませない）
+    setPlaybackUrl('');
     let cancelled = false;
     (async () => {
       try {
@@ -161,8 +173,8 @@ export default function VideoPlayerPage() {
         setGateLock(null);
 
         if (!res.ok || !json.allowed) {
-          // 予期しない失敗時は file_url をそのまま試す（従来挙動へのフォールバック）
-          setPlaybackUrl(video.file_url);
+          // 予期しない失敗時は file_url を直接試す（R2 配信なら同じパスの R2 URL に読み替える）
+          setPlaybackUrl(directPlaybackUrl(video.file_url));
           setSameOriginUrl('');
           return;
         }
@@ -184,7 +196,7 @@ export default function VideoPlayerPage() {
         }
       } catch {
         if (!cancelled) {
-          setPlaybackUrl(video.file_url);
+          setPlaybackUrl(directPlaybackUrl(video.file_url));
           setSameOriginUrl('');
         }
       }
@@ -900,10 +912,46 @@ export default function VideoPlayerPage() {
     router.push(`/courses/${courseId}`);
   };
 
+  // 動画の完了がサーバーに保存されてから、学習パス（動画と小テストの並び）を読む。
+  // 完了の保存は再生終了の少し後になることがあり、保存前だと直後の小テストが未解放のまま返るので、
+  // この動画が完了になるまで数回だけ読み直す。
+  const loadPathAfterCompletion = async () => {
+    let steps = await fetchLearningPathSteps(courseId);
+    for (let i = 0; i < 4 && steps; i++) {
+      const me = steps.find(s => s.type === 'video' && s.id === videoId);
+      if (!me || me.passed) break;
+      await new Promise(resolve => setTimeout(resolve, 800));
+      steps = await fetchLearningPathSteps(courseId);
+    }
+    return steps;
+  };
+
   const handleVideoComplete = async () => {
     console.log('動画視聴完了');
+    const run = ++completeRunRef.current;
+    setNextTarget(null);
+    setNextCountdown(5);
+    setShowNextOverlay(true);
+
+    const steps = await loadPathAfterCompletion();
+    if (run !== completeRunRef.current) return;
+    const next = steps ? findNextStep(steps, { type: 'video', id: videoId }) : undefined;
+
+    // 直後にまだ受けていないテストがあれば、そのテストへ案内する。
+    // 最後の動画でも、テストが残っている間は受講完了ページへ進めない
+    // （以前は全動画の完了だけで受講完了ページへ移り、最後の小テストを受けないままになっていた）
+    if (next && next.type === 'quiz' && next.unlocked) {
+      setNextTarget({
+        href: stepHref(courseId, next),
+        title: next.title,
+        label: isFinalTest(next) ? '最終テスト' : '小テスト',
+      });
+      return;
+    }
+
     // コース完了確認と証明書生成
     const courseCompleted = await checkCourseCompletionAndGenerateCertificate();
+    if (run !== completeRunRef.current) return;
 
     if (courseCompleted) {
       // コースの全動画を完了 → お疲れさまでしたページへ
@@ -911,12 +959,19 @@ export default function VideoPlayerPage() {
       return;
     }
 
-    // 次の公開動画があればカウントダウン付きで自動遷移
-    const next = getNextActiveVideo();
-    if (next) {
-      setNextVideoTarget(next);
-      setNextCountdown(5);
-      setShowNextOverlay(true);
+    // 次の公開動画があればカウントダウン付きで自動遷移（並びは学習パス＝コース画面と同じ順を優先）
+    const pathNext = next && next.type === 'video'
+      ? allVideos.find(v => v.id === next.id && v.status === 'active')
+      : null;
+    const nextVideo = pathNext || getNextActiveVideo();
+    if (nextVideo) {
+      setNextTarget({
+        href: `/courses/${courseId}/videos/${nextVideo.id}?autoplay=1`,
+        title: nextVideo.title,
+        label: '次の動画',
+      });
+    } else {
+      setShowNextOverlay(false);
     }
   };
 
@@ -927,23 +982,24 @@ export default function VideoPlayerPage() {
     return allVideos.slice(currentIndex + 1).find(v => v.status === 'active') || null;
   };
 
-  // 「次の動画へ」カウントダウン
+  // 「次へ」カウントダウン
   useEffect(() => {
-    if (!showNextOverlay || !nextVideoTarget) return;
+    if (!showNextOverlay || !nextTarget) return;
     if (nextCountdown <= 0) {
       setShowNextOverlay(false);
-      router.push(`/courses/${courseId}/videos/${nextVideoTarget.id}?autoplay=1`);
+      router.push(nextTarget.href);
       return;
     }
     const timer = setTimeout(() => setNextCountdown(c => c - 1), 1000);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showNextOverlay, nextCountdown, nextVideoTarget]);
+  }, [showNextOverlay, nextCountdown, nextTarget]);
 
   // 動画が切り替わったらオーバーレイをリセット
   useEffect(() => {
+    completeRunRef.current++;
     setShowNextOverlay(false);
-    setNextVideoTarget(null);
+    setNextTarget(null);
   }, [videoId]);
 
   // コース完了確認と証明書自動生成（コース全動画が完了していれば true を返す）
@@ -1093,9 +1149,20 @@ export default function VideoPlayerPage() {
                   )}
                 </div>
               </div>
+            ) : !playbackUrl ? (
+              // 再生URL（R2 等）が決まるまでは <video> を作らない。
+              // 以前は待つ間 file_url（Supabase の公開URL）を渡していたが、R2 にしか無い動画では
+              // 読み込みエラー（code=4）を5回繰り返して「動画を再生できません」が一瞬出ていた（2026-10-29）
+              <div className="w-full h-full flex items-center justify-center bg-black">
+                {video.file_url ? (
+                  <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-white" aria-label="動画を準備しています" />
+                ) : (
+                  <p className="text-sm text-gray-300">この動画のファイルが登録されていません</p>
+                )}
+              </div>
             ) : (
             <EnhancedVideoPlayer
-              videoUrl={playbackUrl || video.file_url}
+              videoUrl={playbackUrl}
               fallbackVideoUrl={sameOriginUrl || undefined}
               videoId={videoId}
               title={video.title}
@@ -1113,8 +1180,8 @@ export default function VideoPlayerPage() {
             />
             )}
 
-            {/* 次の動画への自動遷移オーバーレイ */}
-            {showNextOverlay && nextVideoTarget && (
+            {/* 視聴完了後の自動遷移オーバーレイ（小テスト／次の動画） */}
+            {showNextOverlay && (
               <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
                 <div className="bg-white dark:bg-neutral-900 rounded-2xl max-w-md w-full p-6 sm:p-8 text-center">
                   <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/30">
@@ -1125,25 +1192,33 @@ export default function VideoPlayerPage() {
                   <h2 className="text-lg sm:text-xl font-bold text-gray-900 dark:text-white mb-1">
                     視聴完了！
                   </h2>
-                  <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
-                    <span className="font-bold text-blue-600 dark:text-blue-400 text-lg">{nextCountdown}</span> 秒後に次の動画へ移動します
-                  </p>
-                  <p className="text-sm font-medium text-gray-900 dark:text-white bg-gray-50 dark:bg-neutral-800 rounded-lg px-4 py-3 mb-5 truncate">
-                    次: {nextVideoTarget.title}
-                  </p>
-                  <div className="flex flex-wrap justify-center gap-2">
-                    <Button
-                      onClick={() => {
-                        setShowNextOverlay(false);
-                        router.push(`/courses/${courseId}/videos/${nextVideoTarget.id}?autoplay=1`);
-                      }}
-                    >
-                      すぐに次の動画へ
-                    </Button>
-                    <Button variant="outline" onClick={() => setShowNextOverlay(false)}>
-                      このページに留まる
-                    </Button>
-                  </div>
+                  {nextTarget ? (
+                    <>
+                      <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
+                        <span className="font-bold text-blue-600 dark:text-blue-400 text-lg">{nextCountdown}</span> 秒後に{nextTarget.label}へ移動します
+                      </p>
+                      <p className="text-sm font-medium text-gray-900 dark:text-white bg-gray-50 dark:bg-neutral-800 rounded-lg px-4 py-3 mb-5 truncate">
+                        次: {nextTarget.title}
+                      </p>
+                      <div className="flex flex-wrap justify-center gap-2">
+                        <Button
+                          onClick={() => {
+                            setShowNextOverlay(false);
+                            router.push(nextTarget.href);
+                          }}
+                        >
+                          すぐに{nextTarget.label}へ
+                        </Button>
+                        <Button variant="outline" onClick={() => setShowNextOverlay(false)}>
+                          このページに留まる
+                        </Button>
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-sm text-gray-500 dark:text-gray-400 mt-2" role="status">
+                      次のステップを確認しています…
+                    </p>
+                  )}
                 </div>
               </div>
             )}

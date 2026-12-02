@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/Button';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { supabase } from '@/lib/database/supabase';
 import { useAuth } from '@/stores/auth';
+import { fetchLearningPathSteps } from '@/lib/quiz/nextStep';
 import {
   TrophyIcon,
   BookOpenIcon,
@@ -18,8 +19,8 @@ import {
 
 /**
  * コース受講完了ページ。
- * 最後の動画を視聴完了した時に遷移してくる。
- * 未完了ユーザーが直接URLを開いた場合はコース詳細へ戻す。
+ * 最後の動画を視聴完了した時、または最後のテストを終えた時に遷移してくる。
+ * 未完了ユーザー（動画・テストが残っている）が直接URLを開いた場合はコース詳細へ戻す。
  */
 export default function CourseCompletePage() {
   const params = useParams();
@@ -30,6 +31,7 @@ export default function CourseCompletePage() {
   const [loading, setLoading] = useState(true);
   const [courseTitle, setCourseTitle] = useState('');
   const [hasCertificate, setHasCertificate] = useState(false);
+  const [hasTests, setHasTests] = useState(false);
 
   useEffect(() => {
     if (!user || !courseId) return;
@@ -72,6 +74,15 @@ export default function CourseCompletePage() {
           router.replace(`/courses/${courseId}`);
           return;
         }
+
+        // 小テスト・最終テストが残っている間は受講完了にしない（コース詳細で残りのテストを受けてもらう）
+        const steps = await fetchLearningPathSteps(courseId);
+        const tests = (steps || []).filter((s) => s.type === 'quiz');
+        if (tests.some((s) => !s.passed)) {
+          router.replace(`/courses/${courseId}`);
+          return;
+        }
+        setHasTests(tests.length > 0);
 
         // 証明書の有無
         const { data: cert } = await supabase
@@ -124,7 +135,7 @@ export default function CourseCompletePage() {
                 お疲れさまでした！
               </h1>
               <p className="text-sm sm:text-base text-gray-600 dark:text-gray-400 mb-2">
-                コースのすべての動画を視聴完了しました。
+                {hasTests ? 'コースのすべての動画とテストを完了しました。' : 'コースのすべての動画を視聴完了しました。'}
               </p>
               <p className="text-base sm:text-lg font-semibold text-gray-900 dark:text-white bg-gray-50 dark:bg-neutral-800 rounded-lg px-4 py-3 mb-6 sm:mb-8">
                 {courseTitle}

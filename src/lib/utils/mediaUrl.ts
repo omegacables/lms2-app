@@ -28,6 +28,15 @@ export function buildMediaUrl(path: string): string | null {
   return `${MEDIA_BASE_URL}/${encoded}`;
 }
 
+// videos.file_url を、そのまま <video> に渡せるURLにする（再生URL API が使えなかったときの予備）。
+// file_url は R2 配信のサイトでも Supabase 公開URL形式で保存されているが、2026-10 の再エンコード以降の
+// 動画は R2 にしか無い（Supabase の URL は 400 で、プレイヤーは code=4 のエラーになる）。
+// そのため R2 配信のサイトでは同じパスの R2 URL に読み替える。外部URL や R2 未設定なら file_url のまま。
+export function directPlaybackUrl(fileUrl: string): string {
+  const path = extractStoragePath(fileUrl);
+  return (path && buildMediaUrl(path)) || fileUrl;
+}
+
 // 配信（Cloudflare 経由の R2）は、ファイルごとの最初の範囲要求（Range）にだけファイル全体を
 // 200 で返すことがある（2026-10-02 に media.stus-lms.com で確認。2回目以降の範囲要求は正しく 206）。
 // Safari はその応答で再生に失敗し、他のブラウザでも途中からの読み直しに不利なので、

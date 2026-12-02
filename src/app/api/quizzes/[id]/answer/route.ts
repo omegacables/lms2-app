@@ -4,6 +4,7 @@ import { createAdminSupabaseClient } from '@/lib/database/supabase';
 import { computeGateState } from '@/lib/quiz/gating';
 import { claimChoiceSet, releaseChoiceSet } from '@/lib/quiz/choiceSets';
 import { generateQuizAutoReview, markAutoReviewPending } from '@/lib/quiz/autoReview';
+import { issueCertificateIfEligible } from '@/lib/certificate/issue';
 
 export const runtime = 'nodejs';
 // 回答の保存後に自動添削（AI）を作るため、応答後もしばらく処理を続ける
@@ -145,6 +146,18 @@ export async function POST(
   // 通過状況を再計算（このクイズの全設問に回答したか）
   const postState = await computeGateState(admin, user.id, quiz.course_id);
   const passed = !!postState.quizPassed[quizId];
+
+  // この回答でコースの全ステップを終えたら、修了証を発行する。
+  // 最終テストが無いコースでは最後の小テストへの回答が修了の最後の条件になるが、
+  // 以前はここで発行しておらず、受講者がマイコースを開くまで修了証が出なかった。
+  if (postState.allPassed) {
+    try {
+      const cert = await issueCertificateIfEligible(admin, user.id, quiz.course_id);
+      if (!cert.ok) console.error('[quizzes answer] 修了証を発行できませんでした:', cert.reason);
+    } catch (e) {
+      console.error('[quizzes answer] 修了証の発行に失敗:', e);
+    }
+  }
 
   // 自動添削（AI の赤ペン・コメント）を作成する。応答を返したあとに実行し、
   // 受講者の画面は GET /api/quizzes/[id] の auto_review を読み直して表示する
