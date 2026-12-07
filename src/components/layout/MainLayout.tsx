@@ -28,7 +28,8 @@ import {
   ChatBubbleLeftRightIcon,
   QuestionMarkCircleIcon,
   ExclamationTriangleIcon,
-  DevicePhoneMobileIcon
+  DevicePhoneMobileIcon,
+  ChevronDoubleLeftIcon
 } from '@heroicons/react/24/outline';
 import { 
   HomeIcon as HomeIconSolid,
@@ -41,6 +42,8 @@ import {
   TrophyIcon as TrophyIconSolid,
   ClipboardDocumentListIcon as ClipboardDocumentListIconSolid
 } from '@heroicons/react/24/solid';
+
+const SIDEBAR_COLLAPSED_KEY = 'lms.sidebarCollapsed';
 
 interface MainLayoutProps {
   children: React.ReactNode;
@@ -226,7 +229,10 @@ const laborConsultantNavigation: NavigationItem[] = [
 ];
 
 export function MainLayout({ children }: MainLayoutProps) {
+  // スマホ・タブレット：重ねて開くメニュー（既定は閉）
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  // PC：左の固定メニューを閉じているか（ブラウザに記憶）
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [unreadMessages, setUnreadMessages] = useState(0);
   const [notifications, setNotifications] = useState<any[]>([]);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
@@ -382,6 +388,34 @@ export function MainLayout({ children }: MainLayoutProps) {
     };
   }, [user?.id, isAdmin, isLaborConsultant]);
 
+  // 閉じた状態をブラウザに記憶する（PC の固定メニューのみ）
+  useEffect(() => {
+    try {
+      setSidebarCollapsed(localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1');
+    } catch {
+      // localStorage が使えない環境では記憶しない
+    }
+  }, []);
+
+  const setCollapsed = (next: boolean) => {
+    setSidebarCollapsed(next);
+    try {
+      localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? '1' : '0');
+    } catch {
+      // 記憶できなくても開閉はできる
+    }
+  };
+
+  // ヘッダーのメニューボタン：PC は固定メニューの開閉、スマホは重ねて開く
+  const handleMenuButton = () => {
+    const isDesktop = typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches;
+    if (isDesktop) {
+      setCollapsed(!sidebarCollapsed);
+    } else {
+      setSidebarOpen(true);
+    }
+  };
+
   const handleSignOut = async () => {
     await signOut();
     router.push('/auth/login');
@@ -405,11 +439,16 @@ export function MainLayout({ children }: MainLayoutProps) {
       )}
 
       {/* Sidebar */}
-      <div className={`fixed inset-y-0 left-0 z-50 w-64 bg-white dark:bg-zinc-950 border-r border-zinc-950/10 dark:border-white/10 transform transition-transform duration-200 ease-out lg:relative lg:translate-x-0 lg:flex lg:flex-col lg:z-30 ${
-        sidebarOpen ? 'translate-x-0' : '-translate-x-full'
-      }`}>
+      {/* スマホ：画面の左から重ねて開く。PC：画面に固定（sticky）し、メニューの中だけスクロール。
+          どちらもログアウトボタンは常に下端に見える。 */}
+      <div
+        id="main-sidebar"
+        className={`fixed inset-y-0 left-0 z-50 flex w-64 shrink-0 flex-col bg-white dark:bg-zinc-950 border-r border-zinc-950/10 dark:border-white/10 transform transition-transform duration-200 ease-out lg:sticky lg:top-0 lg:h-screen lg:self-start lg:translate-x-0 lg:z-30 ${
+          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+        } ${sidebarCollapsed ? 'lg:hidden' : ''}`}
+      >
         {/* Logo section */}
-        <div className="flex items-center gap-x-3 px-6 py-5 border-b border-zinc-950/5 dark:border-white/5">
+        <div className="flex shrink-0 items-center gap-x-3 px-6 py-5 border-b border-zinc-950/5 dark:border-white/5">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src="/icon-192.png"
@@ -423,13 +462,23 @@ export function MainLayout({ children }: MainLayoutProps) {
           <button
             onClick={() => setSidebarOpen(false)}
             className="ml-auto lg:hidden -mr-2 p-2 text-zinc-500 hover:text-zinc-600 dark:text-zinc-400 dark:hover:text-zinc-300"
+            aria-label="メニューを閉じる"
+            title="メニューを閉じる"
           >
             <XMarkIcon className="h-5 w-5" />
+          </button>
+          <button
+            onClick={() => setCollapsed(true)}
+            className="ml-auto hidden lg:flex -mr-2 p-2 rounded-lg text-zinc-500 hover:bg-zinc-950/5 hover:text-zinc-700 dark:text-zinc-400 dark:hover:bg-white/5 dark:hover:text-zinc-300"
+            aria-label="メニューを閉じる"
+            title="メニューを閉じる"
+          >
+            <ChevronDoubleLeftIcon className="h-5 w-5" />
           </button>
         </div>
 
         {/* Navigation */}
-        <nav className="flex flex-1 flex-col gap-y-1 overflow-y-auto px-4 py-4">
+        <nav className="flex min-h-0 flex-1 flex-col gap-y-1 overflow-y-auto px-4 py-4">
           {currentNavigation.map((item) => {
             const isActive = isActivePath(item.href);
             const Icon = isActive ? item.iconActive : item.icon;
@@ -475,7 +524,7 @@ export function MainLayout({ children }: MainLayoutProps) {
         </nav>
 
         {/* User section */}
-        <div className="border-t border-zinc-950/5 dark:border-white/5 p-4">
+        <div className="shrink-0 border-t border-zinc-950/5 dark:border-white/5 p-4">
           <div className="flex items-center gap-x-3 rounded-lg px-3 py-2 hover:bg-zinc-950/5 dark:hover:bg-white/5 transition-colors">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
               {user?.profile?.avatar_url ? (
@@ -540,9 +589,16 @@ export function MainLayout({ children }: MainLayoutProps) {
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top header */}
         <header className="sticky top-0 z-40 flex h-16 shrink-0 items-center gap-x-4 sm:gap-x-6 border-b border-zinc-950/10 dark:border-white/10 bg-white/95 dark:bg-zinc-950/95 backdrop-blur px-4 sm:px-6">
+            {/* スマホ：メニューを開く。PC：固定メニューを開く・閉じる */}
             <button
-              onClick={() => setSidebarOpen(true)}
-              className="lg:hidden -ml-2 p-2 text-zinc-500 hover:text-zinc-600 dark:text-zinc-400 dark:hover:text-zinc-300"
+              onClick={handleMenuButton}
+              className={`-ml-2 p-2 rounded-lg text-zinc-500 hover:bg-zinc-950/5 hover:text-zinc-600 dark:text-zinc-400 dark:hover:bg-white/5 dark:hover:text-zinc-300 ${
+                sidebarCollapsed ? '' : 'lg:hidden'
+              }`}
+              aria-controls="main-sidebar"
+              aria-expanded={sidebarOpen}
+              aria-label="メニューを開く"
+              title="メニューを開く"
             >
               <Bars3Icon className="h-6 w-6" />
             </button>

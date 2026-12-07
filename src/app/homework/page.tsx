@@ -9,6 +9,8 @@ import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { supabase } from '@/lib/database/supabase';
 import { RedPenView } from '@/components/quiz/RedPenView';
 import { AutoQuestionReview, AutoReviewSummary, type AutoReviewData } from '@/components/quiz/AutoReview';
+import { VideoRefList } from '@/components/quiz/VideoRefList';
+import type { VideoRef } from '@/lib/quiz/videoScenes';
 import type { RedPenSegment } from '@/lib/quiz/redpen';
 import {
   CheckCircleIcon,
@@ -31,6 +33,7 @@ interface HwQuestion {
   selected_text: string;
   review_comment: string | null;
   review_markup: RedPenSegment[] | null;
+  review_video_refs?: VideoRef[] | null;
 }
 interface HwItem {
   quiz_id: number;
@@ -86,7 +89,8 @@ const statusMeta: Record<HomeworkStatus, { label: string; cls: string; icon: Rea
   locked: { label: '未解放', cls: 'bg-gray-200 text-gray-600', icon: <LockClosedIcon className="w-4 h-4" /> },
   not_submitted: { label: '未提出', cls: 'bg-blue-100 text-blue-700', icon: <DocumentTextIcon className="w-4 h-4" /> },
   under_review: { label: '添削中', cls: 'bg-yellow-100 text-yellow-700', icon: <ClockIcon className="w-4 h-4" /> },
-  needs_revision: { label: '要再提出', cls: 'bg-red-100 text-red-700', icon: <ExclamationTriangleIcon className="w-4 h-4" /> },
+  // 再提出は求めない（2026-12-07）。添削で直したい点があった提出は「添削返却済み」と出す
+  needs_revision: { label: '添削返却済み', cls: 'bg-amber-100 text-amber-800', icon: <ExclamationTriangleIcon className="w-4 h-4" /> },
   passed: { label: '合格', cls: 'bg-green-100 text-green-700', icon: <CheckCircleIcon className="w-4 h-4" /> },
 };
 
@@ -220,10 +224,10 @@ export default function HomeworkPage() {
                     {/* 添削結果（添削コメント＋解説＋印鑑） */}
                     {item.review && (
                       <div className={`mb-3 p-3 rounded border text-sm relative ${
-                        item.review.result === 'passed' ? 'border-green-300 bg-green-50 text-green-800' : 'border-red-300 bg-red-50 text-red-800'
+                        item.review.result === 'passed' ? 'border-green-300 bg-green-50 text-green-800' : 'border-amber-300 bg-amber-50 text-amber-900'
                       }`}>
                         <div className="font-medium mb-1 pr-16">
-                          添削結果: {item.review.result === 'passed' ? '合格' : '要再提出'}
+                          添削結果: {item.review.result === 'passed' ? '合格' : '復習ポイントあり'}
                           <span className="ml-2 text-xs text-gray-500">{new Date(item.review.reviewed_at).toLocaleString('ja-JP')}</span>
                         </div>
                         {item.review.comment && (
@@ -336,6 +340,8 @@ export default function HomeworkPage() {
                                 )}
                               </>
                             )}
+                            {/* 動画で見直すとよい場面（添削に含まれるとき） */}
+                            <VideoRefList refs={q.review_video_refs} courseId={item.course_id} />
                           </div>
                         ))}
 
@@ -344,12 +350,12 @@ export default function HomeworkPage() {
                             {isChoice ? (
                               <Link href={`/courses/${item.course_id}/quiz/${item.quiz_id}`}>
                                 <Button size="sm">
-                                  {item.status === 'needs_revision' ? 'テストページで再提出する' : 'テストページで回答する'}
+                                  テストページで回答する
                                 </Button>
                               </Link>
                             ) : (
                               <Button size="sm" onClick={() => submit(item)} loading={submitting === item.quiz_id}>
-                                {item.status === 'needs_revision' ? '再提出する' : '提出する'}
+                                提出する
                               </Button>
                             )}
                           </div>
@@ -386,7 +392,9 @@ export default function HomeworkPage() {
                             <div className="text-sm text-gray-700 dark:text-gray-300">
                               あなたの回答：{q.selected_text || '（未回答）'}
                             </div>
-                            {qr.auto_review && <AutoQuestionReview data={qr.auto_review} questionId={q.question_id} />}
+                            {qr.auto_review && (
+                              <AutoQuestionReview data={qr.auto_review} questionId={q.question_id} courseId={qr.course_id} />
+                            )}
                             {q.explanation && (
                               <div className="text-xs text-gray-600 dark:text-gray-400 mt-1">解説：{q.explanation}</div>
                             )}

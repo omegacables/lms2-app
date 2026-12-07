@@ -10,10 +10,71 @@ function generateCertificateId(): string {
   return `CERT-${Date.now()}-${random}`;
 }
 
+type ViewLog = { video_id: number; completed_at: string | null; last_updated: string | null; created_at: string | null };
+
+/**
+ * 通信制コースで修了要件をすべて満たした日時。
+ *  - 動画：その動画を初めて完了した日時（あとで見直した日時は使わない）
+ *  - 小テスト：全設問に回答し終えた日時（設問ごとの最初の回答のうち最も遅いもの）
+ *  - 最終テスト（提出制）：最初に提出した日時（＝最終テストに回答した時点）
+ * のうち最も遅いもの。求められないときは null（呼び出し側の日付を使う）。
+ */
+export async function requirementsMetAt(
+  admin: SupabaseClient,
+  userId: string,
+  steps: { type: 'video' | 'quiz'; id: number; quiz_type?: string; grading_mode?: string }[],
+  completedLogs: ViewLog[]
+): Promise<Date | null> {
+  const times: number[] = [];
+  const bump = (t: number) => {
+    if (Number.isFinite(t)) times.push(t);
+  };
+
+  // 動画：初めて完了した日時
+  const firstDone = new Map<number, number>();
+  for (const l of completedLogs) {
+    const t = new Date(l.completed_at || l.last_updated || l.created_at || '').getTime();
+    if (!Number.isFinite(t)) continue;
+    const cur = firstDone.get(l.video_id);
+    if (cur === undefined || t < cur) firstDone.set(l.video_id, t);
+  }
+  for (const s of steps) {
+    if (s.type === 'video' && firstDone.has(s.id)) bump(firstDone.get(s.id)!);
+  }
+
+  // テスト：回答した日時
+  const quizSteps = steps.filter((s) => s.type === 'quiz');
+  if (quizSteps.length > 0) {
+    const { data: attempts } = await admin
+      .from('quiz_attempts')
+      .select('quiz_id, question_id, answered_at')
+      .eq('user_id', userId)
+      .in('quiz_id', quizSteps.map((s) => s.id));
+    for (const q of quizSteps) {
+      const rows = (attempts || []).filter((a) => a.quiz_id === q.id && a.answered_at);
+      if (rows.length === 0) continue;
+      if (q.quiz_type === 'essay' || q.grading_mode === 'review') {
+        bump(Math.min(...rows.map((a) => new Date(a.answered_at).getTime())));
+      } else {
+        const firstByQuestion = new Map<number, number>();
+        for (const a of rows) {
+          const t = new Date(a.answered_at).getTime();
+          const cur = firstByQuestion.get(a.question_id);
+          if (cur === undefined || t < cur) firstByQuestion.set(a.question_id, t);
+        }
+        bump(Math.max(...Array.from(firstByQuestion.values())));
+      }
+    }
+  }
+  return times.length === 0 ? null : new Date(Math.max(...times));
+}
+
 /**
  * 修了要件を満たしていれば修了証を発行する（冪等）。
  * 通常コース: 全動画（active かつ file_url あり）が完了していること。
- * 通信制コース（test_required=true）: 加えて全小テスト通過＋記述式最終テスト添削合格（=gate.allPassed）。
+ * 通信制コース（test_required=true）: 加えて全小テストに回答＋最終テストを提出（=gate.allPassed）。
+ *   最終テストの添削結果は待たない（2026-12-07 仕様変更）。修了日は要件をすべて満たした時点
+ *   （各動画を初めて完了した日時・各テストに回答した日時のうち最も遅いもの）。
  */
 export async function issueCertificateIfEligible(
   admin: SupabaseClient,
@@ -78,29 +139,19 @@ export async function issueCertificateIfEligible(
     completionDate = new Date(last.completed_at || last.last_updated || last.created_at);
   }
 
-  // 通信制コースはテスト通過も必須
+  // 通信制コースはテストへの回答も必須
   if (course.test_required) {
     const gate = await computeGateState(admin, userId, courseId);
     if (!gate.allPassed) {
-      return { ok: false, reason: '小テスト・最終テストが未完了です（全通過＋添削合格が必要）' };
+      return { ok: false, reason: '小テスト・最終テストが未完了です（全テストへの回答が必要）' };
     }
-    // 最終添削合格日を完了日として考慮（動画完了より後になり得る）。
-    // このコースのテストの添削だけを見る（以前は別のコースの合格日まで拾っていた）
-    const { data: courseQuizzes } = await admin.from('quizzes').select('id').eq('course_id', courseId);
-    const courseQuizIds = (courseQuizzes || []).map((q) => q.id);
-    const { data: passedReviews } = await admin
-      .from('essay_reviews')
-      .select('reviewed_at')
-      .eq('user_id', userId)
-      .in('quiz_id', courseQuizIds)
-      .eq('result', 'passed')
-      .order('reviewed_at', { ascending: false })
-      .limit(1);
-    if (passedReviews && passedReviews.length > 0) {
-      const rd = new Date(passedReviews[0].reviewed_at);
-      if (rd > completionDate) completionDate = rd;
-    }
+    const metAt = await requirementsMetAt(admin, userId, gate.steps, completedLogs || []);
+    if (metAt) completionDate = metAt;
   }
+
+  // completion_date は date 型。toISOString() のまま入れると UTC の日付になり、
+  // 日本時間 0〜9時の修了が前日になるので、日本時間の日付（YYYY-MM-DD）で保存する
+  const completionDateJst = completionDate.toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' });
 
   const certificateId = generateCertificateId();
   const { data: created, error } = await admin
@@ -111,7 +162,7 @@ export async function issueCertificateIfEligible(
       course_id: courseId,
       user_name: userProfile.display_name || userProfile.email || 'ユーザー',
       course_title: course.title,
-      completion_date: completionDate.toISOString(),
+      completion_date: completionDateJst,
       is_active: true,
       created_at: new Date().toISOString(),
     })
@@ -132,5 +183,5 @@ export async function issueCertificateIfEligible(
     return { ok: false, reason: `証明書の作成に失敗しました: ${error.message}` };
   }
 
-  return { ok: true, created: true, certificateId: created.id, completionDate: completionDate.toISOString() };
+  return { ok: true, created: true, certificateId: created.id, completionDate: completionDateJst };
 }

@@ -11,6 +11,7 @@ import { aiGenerateJSON, aiModelName, isAIConfigured } from '@/lib/ai/llm';
 import { draftRedPen } from '@/lib/quiz/redpenDraft';
 import { normalizeMarkup, type RedPenSegment } from '@/lib/quiz/redpen';
 import { aiInstructorLabel, resolveCourseAiInstructor } from '@/lib/quiz/aiInstructors';
+import { loadSceneCandidates, normalizeVideoRefs, type VideoRef } from '@/lib/quiz/videoScenes';
 
 export type AutoReviewStatus = 'pending' | 'ready' | 'failed';
 
@@ -21,13 +22,20 @@ export interface AutoQuestionReview {
   answer_text: string;
   comment: string | null;
   markup: RedPenSegment[] | null;
+  /** 見直すとよい動画の場面（動画の場面が登録されているときだけ） */
+  video_refs?: VideoRef[] | null;
 }
 
 /** 受講者・アプリに返す形 */
 export interface AutoReviewView {
   status: AutoReviewStatus;
   comment: string | null;
-  question_reviews: { question_id: number; comment: string | null; markup: RedPenSegment[] | null }[];
+  question_reviews: {
+    question_id: number;
+    comment: string | null;
+    markup: RedPenSegment[] | null;
+    video_refs: VideoRef[] | null;
+  }[];
   generated_at: string | null;
   /** 担当講師の名前 */
   instructor_name: string | null;
@@ -109,7 +117,7 @@ export async function generateQuizAutoReview(
 
     const { data: quiz } = await admin
       .from('quizzes')
-      .select('id, course_id, title, quiz_type, grading_mode')
+      .select('id, course_id, title, quiz_type, grading_mode, after_video_id')
       .eq('id', quizId)
       .single();
     if (!quiz || quiz.quiz_type !== 'choice' || quiz.grading_mode === 'review') {
@@ -118,7 +126,11 @@ export async function generateQuizAutoReview(
     }
 
     const { data: course } = await admin.from('courses').select('title').eq('id', quiz.course_id).single();
-    const instructor = await resolveCourseAiInstructor(admin, quiz.course_id);
+    const [instructor, scenes] = await Promise.all([
+      resolveCourseAiInstructor(admin, quiz.course_id),
+      // 見直す場面の候補（直前の動画の場面。未登録なら空）
+      loadSceneCandidates(admin, quiz),
+    ]);
 
     const { data: questions } = await admin
       .from('quiz_questions')
@@ -169,8 +181,15 @@ export async function generateQuizAutoReview(
         explanation: t.q.explanation,
         knownCorrect: t.knownCorrect,
         autoFeedback: true,
+        scenes,
       });
-      return { question_id: t.q.id, answer_text: t.text, comment: d.summary || null, markup: d.markup };
+      return {
+        question_id: t.q.id,
+        answer_text: t.text,
+        comment: d.summary || null,
+        markup: d.markup,
+        video_refs: d.video_refs.length > 0 ? d.video_refs : null,
+      };
     });
 
     if (reviews.every((r) => !r.markup && !r.comment)) {
@@ -257,6 +276,7 @@ export function toAutoReviewView(row: any, names: Map<string, string>): AutoRevi
       question_id: Number(r.question_id),
       comment: r.comment ?? null,
       markup: Array.isArray(r.markup) ? r.markup : null,
+      video_refs: normalizeVideoRefs(r.video_refs),
     })),
     generated_at: row.generated_at ?? null,
     instructor_name: row.ai_instructor_name ?? null,
@@ -304,6 +324,9 @@ export function sanitizeEditedReviews(current: AutoQuestionReview[], edited: unk
       answer_text: base.answer_text,
       comment: typeof e.comment === 'string' ? e.comment : base.comment,
       markup: e.markup === null ? null : e.markup ? normalizeMarkup(original, e.markup) ?? base.markup : base.markup,
+      // 見直す場面：講師が消した（null）ときは消す。送られてこなければ元のまま
+      video_refs:
+        e.video_refs === null ? null : e.video_refs !== undefined ? normalizeVideoRefs(e.video_refs) : base.video_refs ?? null,
     });
   }
   return result;

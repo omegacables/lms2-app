@@ -6,7 +6,9 @@
 //   - 動画: video_view_logs に status='completed' の行がある
 //   - 選択式クイズ（grading_mode='auto'）: 全設問に回答（attempt）がある。正誤は問わない
 //     （正答は設定・記録用に保持するが、受講者・管理者とも正誤は表示しない。2026-09-29 仕様変更）
-//   - 提出制クイズ（記述式 または grading_mode='review' の選択式）: essay_reviews に result='passed' がある
+//   - 提出制クイズ（記述式 または grading_mode='review' の選択式。コース末の「最終テスト」）: 提出（attempt）がある。
+//     添削の結果は問わない（2026-12-07 仕様変更：最終テストに回答した時点で修了。再提出は求めない）。
+//     以前は essay_reviews の result='passed'（添削合格）まで通過にしなかった。
 // 解放条件: そのステップより前の全ステップが通過済み（先頭動画は常に解放）
 //
 // 順番ロックが働くコース:
@@ -170,19 +172,10 @@ export async function computeGateState(
       answeredByQuiz.get(a.quiz_id)!.add(a.question_id);
     });
 
-    // 提出制（記述式 / grading_mode='review'）：合格レビュー
-    const { data: passedReviews } = await admin
-      .from('essay_reviews')
-      .select('quiz_id')
-      .eq('user_id', userId)
-      .in('quiz_id', quizIds)
-      .eq('result', 'passed');
-    const essayPassedQuizIds = new Set((passedReviews || []).map((r) => r.quiz_id));
-
     for (const q of quizList) {
-      // 提出制テストは指導者の添削合格をもって通過（選択式でも即時採点しない）
+      // 提出制テスト（最終テスト）は提出した時点で通過。添削（合格／要復習）は提出後に返るが、通過には影響しない
       if (q.quiz_type === 'essay' || q.grading_mode === 'review') {
-        quizPassed[q.id] = essayPassedQuizIds.has(q.id);
+        quizPassed[q.id] = answeredByQuiz.has(q.id);
       } else {
         const need = quizQuestionIds.get(q.id) || new Set<number>();
         const got = answeredByQuiz.get(q.id) || new Set<number>();

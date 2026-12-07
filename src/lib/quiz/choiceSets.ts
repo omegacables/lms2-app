@@ -8,6 +8,11 @@
 //  * 表示順もシャッフルする
 //  * どの表示位置がどのパターンかは quiz_choice_sets にだけ保存し、受講者には渡さない
 //  * AI（Claude / Gemini）が使えない・失敗したときは、パターンの文言をそのまま（シャッフルして）提示する
+//  * パターンが5つ以上ある設問（2026-12-07〜）は、受験ごとに「正答パターン＋ほかから3つ」の4つだけを出す。
+//    ほかの3つは、同じ会社の受講者にこれまで出した回数が少ないものから選ぶ（同じ会社で選択肢がそろって
+//    答えを写し合えないようにするため）。表示位置⇔パターン番号は今までどおり quiz_choice_sets に持つので、
+//    correct_index（元の choices の番号）での正誤の記録は変わらない。
+//    この方式の設問では、回答文の長さも選択肢ごとにばらつかせる（短い回答も混ぜる。長さと正誤は関係させない）
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AITimeoutError, aiGenerateJSON, aiModelName, isAIConfigured } from '@/lib/ai/llm';
@@ -31,7 +36,38 @@ export interface QuestionForGeneration {
   question_text: string;
   choices: string[];
   explanation: string | null;
+  /** 正答パターンの番号（choices の番号）。パターンが5つ以上あるとき、必ず出すために使う */
+  correct_index?: number | null;
 }
+
+/** 1問に出す選択肢の数。パターンがこれより多い設問は、受験ごとにこの数だけ選んで出す */
+export const DISPLAY_CHOICE_COUNT = 4;
+
+/** 設問ごと・パターンごとに、同じ会社の受講者へ出した回数 */
+type PatternUsage = Map<number, Map<number, number>>;
+
+/** この受験で出す選択肢の数 */
+function displayCount(q: QuestionForGeneration): number {
+  return Math.min(q.choices.length, DISPLAY_CHOICE_COUNT);
+}
+
+/**
+ * 出すパターンの番号を選ぶ。パターンが4つ以下なら全部。
+ * 多いときは正答パターン＋ほかから3つ。ほかは出した回数が少ないものを優先し、同じ回数ならランダム。
+ */
+export function selectPatternIndexes(q: QuestionForGeneration, usage?: Map<number, number>): number[] {
+  const all = q.choices.map((_, i) => i);
+  if (all.length <= DISPLAY_CHOICE_COUNT) return all;
+  const correct =
+    q.correct_index !== null && q.correct_index !== undefined && q.correct_index >= 0 && q.correct_index < all.length
+      ? q.correct_index
+      : null;
+  const others = shuffle(all.filter((i) => i !== correct)).sort((a, b) => (usage?.get(a) || 0) - (usage?.get(b) || 0));
+  const need = DISPLAY_CHOICE_COUNT - (correct === null ? 0 : 1);
+  const picked = others.slice(0, need);
+  return correct === null ? picked : [correct, ...picked];
+}
+
 
 // 書き方のパターン＝書き手の立場（16）×述べ方（7）＝112通り。受験ごとにランダムに1つ選ぶ。
 // どの業種の設問にも合うよう、立場は部署名や業種に寄せない。口調は変えない（文体は敬語に固定）
@@ -57,7 +93,7 @@ const WRITER_POSITIONS = [
 const WRITING_APPROACHES = [
   '結論を先に述べ、そのあとに理由を続ける',
   '理由を先に述べ、最後に結論でまとめる',
-  '自分の業務の場面を一つ挙げながら述べる',
+  '一般的な業務の場面を例に一つ挙げながら述べる',
   '手順を追うように順序立てて述べる',
   '期待できる効果に触れながら述べる',
   '気をつけたい点に触れながら述べる',
@@ -65,6 +101,9 @@ const WRITING_APPROACHES = [
 ];
 
 const LENGTH_RANGES = ['80〜120字', '100〜140字', '120〜160字'];
+
+// パターンが多い設問（受験ごとに4つ選ぶ方式）で、選択肢ごとにばらつかせる長さ。正誤とは関係なく選ぶ
+const VARIED_LENGTHS = ['30〜60字の短い1文', '60〜100字', '90〜130字', '120〜170字'];
 
 function pick<T>(arr: T[]): T {
   return arr[Math.floor(Math.random() * arr.length)];
@@ -92,17 +131,26 @@ function isPolite(text: string): boolean {
   );
 }
 
-function fallbackOptions(q: QuestionForGeneration): ChoiceOption[] {
-  return q.choices.map((c, i) => ({ pattern_index: i, text: c }));
+function fallbackOptions(q: QuestionForGeneration, indexes: number[]): ChoiceOption[] {
+  return indexes.map((i) => ({ pattern_index: i, text: q.choices[i] }));
 }
 
 async function generateForQuestion(
   q: QuestionForGeneration,
+  indexes: number[],
   position: string,
   approach: string,
   lengthRange: string
 ): Promise<ChoiceOption[]> {
-  const patternList = q.choices.map((c, i) => `[${i}] ${c}`).join('\n');
+  // パターンが多い設問は、選択肢ごとに長さをばらつかせる（正誤とは無関係に割り当てる）
+  const varied = q.choices.length > DISPLAY_CHOICE_COUNT;
+  const lengthOf = new Map(indexes.map((i) => [i, pick(VARIED_LENGTHS)]));
+  const patternList = indexes
+    .map((i) => `[${i}] ${q.choices[i]}${varied ? `（長さ: ${lengthOf.get(i)}）` : ''}`)
+    .join('\n');
+  const lengthRule = varied
+    ? '- 書き手と述べ方はすべてのパターンで同じにする。長さは各パターンの（長さ: …）の指定に従う。文体や丁寧さの差から正誤が推測できないようにする。'
+    : `- すべてのパターンを同じ書き手・同じ述べ方・ほぼ同じ長さ（それぞれ${lengthRange}、2〜3文）で書く。文体や長さ、丁寧さの差から正誤が推測できないようにする。`;
   const prompt = `あなたは企業研修テストの出題補助です。次の設問には回答パターンが複数あります。各パターンを、受講者が自分の言葉で書いた記述回答のような文章に書き起こしてください。
 
 設問: ${q.question_text}
@@ -111,38 +159,44 @@ ${patternList}
 ${q.explanation ? `（参考：正しい考え方）${q.explanation}` : ''}
 
 書き方のルール:
-- 書き手の立場: ${position}
+- 視点: ${position}の視点（何を重視して述べるかの参考にする）
 - 述べ方: ${approach}
 - 文体は敬語（です・ます調）に統一し、すべての文を「〜です」「〜ます」「〜ません」「〜でしょう」などで終える。「〜だよ」「〜だね」「〜と思うんだ」のようなくだけた話し言葉や、「〜だ」「〜である」の常体、体言止めは使わない。
-- すべてのパターンを同じ書き手・同じ述べ方・ほぼ同じ長さ（それぞれ${lengthRange}、2〜3文）で書く。文体や長さ、丁寧さの差から正誤が推測できないようにする。
+${lengthRule}
 - 各パターンの主張の中身は変えない。正しいパターンは正しいまま、誤ったパターンは同じ誤りを含んだまま、その人なりの自然な理由づけを添える。
+- 説明が足りないパターンや、要点の一部しか挙げていないパターンは、その不足を保ったまま書く（足りない要点を書き足さない）。
 - パターンの文言をそのまま写さず、言い回し・語順・具体例を変える。
+- 書き手本人の経歴・担当業務・体験を事実として書かない（「入社1年目なので」「私は〜を担当しています」「先日〜を頼んだとき」など）。例を挙げるときは「たとえば〜の場合は」のように一般的な例にする。
 - 「パターン」「選択肢」「正解」「不正解」など出題の仕組みに触れる言葉や、文字数の注記は書かない。
 
 次のJSONのみを出力してください:
-{"answers":[{"pattern":0,"text":"..."},{"pattern":1,"text":"..."}]}`;
+{"answers":[{"pattern":${indexes[0] ?? 0},"text":"..."},{"pattern":${indexes[1] ?? 1},"text":"..."}]}`;
 
   // 受講者を待たせないよう思考は最小にする
   const out = await aiGenerateJSON(prompt, { purpose: 'generation', temperature: 1.0, thinking: 'minimal' });
   const answers: any[] = Array.isArray(out?.answers) ? out.answers : [];
 
+  const wanted = new Set(indexes);
   const byPattern = new Map<number, string>();
   for (const a of answers) {
     const idx = Number(a?.pattern);
     const text = typeof a?.text === 'string' ? a.text.trim() : '';
-    if (Number.isInteger(idx) && idx >= 0 && idx < q.choices.length && text && !byPattern.has(idx)) {
+    if (Number.isInteger(idx) && wanted.has(idx) && text && !byPattern.has(idx)) {
       byPattern.set(idx, text);
     }
   }
-  if (byPattern.size !== q.choices.length) {
-    throw new Error(`回答文の生成結果が不完全です（${byPattern.size}/${q.choices.length}）`);
+  if (byPattern.size !== indexes.length) {
+    throw new Error(`回答文の生成結果が不完全です（${byPattern.size}/${indexes.length}）`);
   }
   const casual = Array.from(byPattern.values()).find((t) => !isPolite(t));
   if (casual) throw new Error(`敬語になっていない回答文があります: ${casual.slice(0, 80)}`);
-  return q.choices.map((_, i) => ({ pattern_index: i, text: byPattern.get(i)! }));
+  return indexes.map((i) => ({ pattern_index: i, text: byPattern.get(i)! }));
 }
 
-async function buildOptions(questions: QuestionForGeneration[]): Promise<{ options: ChoiceSetOptions; generator: string }> {
+async function buildOptions(
+  questions: QuestionForGeneration[],
+  usage: PatternUsage
+): Promise<{ options: ChoiceSetOptions; generator: string }> {
   const position = pick(WRITER_POSITIONS);
   const approach = pick(WRITING_APPROACHES);
   const lengthRange = pick(LENGTH_RANGES);
@@ -151,19 +205,20 @@ async function buildOptions(questions: QuestionForGeneration[]): Promise<{ optio
 
   const results = await Promise.all(
     questions.map(async (q) => {
-      if (!useAi || q.choices.length === 0) return fallbackOptions(q);
+      const indexes = selectPatternIndexes(q, usage.get(q.id));
+      if (!useAi || q.choices.length === 0) return fallbackOptions(q, indexes);
       // 一度だけリトライし、それでも失敗したらパターンの文言で出す。
       // タイムアウトはリトライすると受講者をさらに待たせるので、すぐにパターンの文言に切り替える
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          return await generateForQuestion(q, position, approach, lengthRange);
+          return await generateForQuestion(q, indexes, position, approach, lengthRange);
         } catch (e) {
           console.error(`[choiceSets] 回答文の生成に失敗 (question ${q.id}, try ${attempt + 1}):`, e);
           if (e instanceof AITimeoutError) break;
         }
       }
       fellBack = true;
-      return fallbackOptions(q);
+      return fallbackOptions(q, indexes);
     })
   );
 
@@ -179,8 +234,84 @@ async function buildOptions(questions: QuestionForGeneration[]): Promise<{ optio
 function coversQuestions(options: ChoiceSetOptions, questions: QuestionForGeneration[]): boolean {
   return questions.every((q) => {
     const opts = options[String(q.id)];
-    return Array.isArray(opts) && opts.length === q.choices.length;
+    return (
+      Array.isArray(opts) &&
+      opts.length === displayCount(q) &&
+      opts.every((o) => Number.isInteger(o.pattern_index) && o.pattern_index >= 0 && o.pattern_index < q.choices.length)
+    );
   });
+}
+
+/**
+ * 同じ会社の受講者（本人を含む）にこのテストで出したパターンの回数。
+ * パターンが4つ以下の設問しかないとき・会社が未設定のときは数えない。
+ */
+async function companyPatternUsage(
+  admin: SupabaseClient,
+  userId: string,
+  quizId: number,
+  questions: QuestionForGeneration[]
+): Promise<PatternUsage> {
+  const usage: PatternUsage = new Map();
+  if (!questions.some((q) => q.choices.length > DISPLAY_CHOICE_COUNT)) return usage;
+  try {
+    const { data: me } = await admin.from('user_profiles').select('company').eq('id', userId).maybeSingle();
+    const company = me?.company ? String(me.company).trim() : '';
+    let userIds = [userId];
+    if (company) {
+      const { data: mates } = await admin.from('user_profiles').select('id').eq('company', company).limit(1000);
+      userIds = Array.from(new Set([userId, ...(mates || []).map((m) => m.id as string)]));
+    }
+    const { data: sets } = await admin
+      .from('quiz_choice_sets')
+      .select('options')
+      .eq('quiz_id', quizId)
+      .in('user_id', userIds)
+      .order('created_at', { ascending: false })
+      .limit(2000);
+    const wanted = new Set(questions.map((q) => String(q.id)));
+    for (const row of sets || []) {
+      const options = (row.options || {}) as ChoiceSetOptions;
+      for (const [qid, opts] of Object.entries(options)) {
+        if (!wanted.has(qid) || !Array.isArray(opts)) continue;
+        const m = usage.get(Number(qid)) || new Map<number, number>();
+        for (const o of opts) m.set(o.pattern_index, (m.get(o.pattern_index) || 0) + 1);
+        usage.set(Number(qid), m);
+      }
+    }
+  } catch (e) {
+    // 数えられなくてもランダムに選んで出す
+    console.error('[choiceSets] 同じ会社の出題回数を数えられませんでした:', e);
+  }
+  return usage;
+}
+
+/**
+ * 受講者に実際に出したパターンの番号（設問ごと、番号順）。テスト実施記録に載せる回答パターンを、
+ * パターンが5つ以上ある設問では「その人に出したもの」だけに絞るために使う。
+ * 出したセットが見つからない設問は含めない（呼び出し側で扱いを決める）
+ */
+export async function shownPatternIndexes(
+  admin: SupabaseClient,
+  userId: string,
+  quizId: number
+): Promise<Map<number, number[]>> {
+  const shown = new Map<number, Set<number>>();
+  const { data: sets } = await admin
+    .from('quiz_choice_sets')
+    .select('options')
+    .eq('quiz_id', quizId)
+    .eq('user_id', userId);
+  for (const row of sets || []) {
+    const options = (row.options || {}) as ChoiceSetOptions;
+    for (const [qid, opts] of Object.entries(options)) {
+      if (!Array.isArray(opts)) continue;
+      const s = shown.get(Number(qid)) || new Set<number>();
+      for (const o of opts) if (Number.isInteger(o.pattern_index)) s.add(o.pattern_index);
+      shown.set(Number(qid), s);
+    }
+  }
+  return new Map(Array.from(shown.entries()).map(([qid, s]) => [qid, Array.from(s).sort((a, b) => a - b)]));
 }
 
 // 敬語に統一する前（2026-12-03 より前）に作った、くだけた口調のセットを出し直さないための判定。
@@ -227,7 +358,8 @@ export async function getOrCreateChoiceSet(
   if (running) return running;
 
   const task = (async () => {
-    const { options, generator } = await buildOptions(questions);
+    const usage = await companyPatternUsage(admin, userId, quizId, questions);
+    const { options, generator } = await buildOptions(questions, usage);
     const { data, error } = await admin
       .from('quiz_choice_sets')
       .insert({ user_id: userId, quiz_id: quizId, options, generator })

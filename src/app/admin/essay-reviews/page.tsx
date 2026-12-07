@@ -12,6 +12,8 @@ import { revertSegment, type RedPenSegment } from '@/lib/quiz/redpen';
 import { CheckCircleIcon, ClockIcon, ExclamationTriangleIcon } from '@heroicons/react/24/outline';
 import { QuizAutoReviewsPanel } from '@/components/admin/QuizAutoReviewsPanel';
 import { AutoReviewRetryBanner } from '@/components/admin/AutoReviewRetryBanner';
+import { VideoRefList } from '@/components/quiz/VideoRefList';
+import type { VideoRef } from '@/lib/quiz/videoScenes';
 
 interface SubQuestion {
   id: number;
@@ -29,6 +31,8 @@ interface QuestionReview {
   is_correct: boolean | null;
   comment: string | null;
   markup?: RedPenSegment[] | null;
+  /** 動画で見直すとよい場面（AI が選んだもの） */
+  video_refs?: VideoRef[] | null;
 }
 interface Submission {
   quiz_id: number;
@@ -63,6 +67,7 @@ interface Submission {
 interface Mark {
   comment: string;
   markup: RedPenSegment[] | null;
+  video_refs?: VideoRef[] | null;
 }
 
 async function authHeaders(): Promise<HeadersInit> {
@@ -151,6 +156,7 @@ export default function AdminEssayReviewsPage() {
             next[q.id] = {
               comment: r.comment || '',
               markup: r.markup && r.markup.length > 0 ? r.markup : null,
+              video_refs: r.video_refs && r.video_refs.length > 0 ? r.video_refs : null,
             };
           });
           return next;
@@ -187,6 +193,7 @@ export default function AdminEssayReviewsPage() {
       init[q.id] = {
         comment: p?.comment || '',
         markup: p?.markup && p.markup.length > 0 ? p.markup : null,
+        video_refs: p?.video_refs && p.video_refs.length > 0 ? p.video_refs : null,
       };
     });
     setMarks(init);
@@ -259,6 +266,7 @@ export default function AdminEssayReviewsPage() {
       is_correct: null,
       comment: marks[q.id]?.comment || null,
       markup: marks[q.id]?.markup || null,
+      video_refs: marks[q.id]?.video_refs || null,
     }));
     setSaving(true);
     try {
@@ -436,6 +444,9 @@ export default function AdminEssayReviewsPage() {
                                   {text || '（未回答）'}
                                 </div>
                               )}
+
+                              {/* 動画で見直すとよい場面（AI が選んだもの。受講者にも表示される） */}
+                              <VideoRefList refs={mark.video_refs} />
 
                               {isChoice && (
                                 <details className="mt-2">

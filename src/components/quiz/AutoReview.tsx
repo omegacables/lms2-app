@@ -5,11 +5,19 @@
 
 import { RedPenView } from '@/components/quiz/RedPenView';
 import type { RedPenSegment } from '@/lib/quiz/redpen';
+import type { VideoRef } from '@/lib/quiz/videoScenes';
+import { VideoRefList } from '@/components/quiz/VideoRefList';
 
 export interface AutoReviewData {
   status: 'pending' | 'ready' | 'failed';
   comment: string | null;
-  question_reviews: { question_id: number; comment: string | null; markup: RedPenSegment[] | null }[];
+  question_reviews: {
+    question_id: number;
+    comment: string | null;
+    markup: RedPenSegment[] | null;
+    /** 動画で見直すとよい場面 */
+    video_refs?: VideoRef[] | null;
+  }[];
   generated_at: string | null;
   /** 担当講師の名前 */
   instructor_name?: string | null;
@@ -71,11 +79,14 @@ export function AutoQuestionReview({
   data,
   questionId,
   fallbackText,
+  courseId,
 }: {
   data: AutoReviewData;
   questionId: number;
   /** 赤ペンが無いときに表示する回答文（不要なら省略） */
   fallbackText?: string | null;
+  /** 見直す場面のリンク先に使うコース ID（省略するとリンクにしない） */
+  courseId?: number | string | null;
 }) {
   if (data.status !== 'ready') return null;
   const r = data.question_reviews.find((x) => x.question_id === questionId);
@@ -91,6 +102,7 @@ export function AutoQuestionReview({
         </div>
       ) : null}
       {r.comment && <div className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap">講評：{r.comment}</div>}
+      <VideoRefList refs={r.video_refs} courseId={courseId} />
     </div>
   );
 }

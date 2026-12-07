@@ -21,6 +21,7 @@ import {
   XMarkIcon,
   ArrowPathIcon
 } from '@heroicons/react/24/outline';
+import { TopScrollContainer } from '@/components/table/TopScrollContainer';
 
 interface Certificate {
   id: string;
@@ -523,8 +524,8 @@ export default function LaborConsultantCertificatesPage() {
               </div>
 
               {/* 証明書一覧テーブル */}
-              <div className="bg-white dark:bg-neutral-900 rounded-lg shadow-sm dark:shadow-gray-900/20 border overflow-hidden">
-                <div className="overflow-x-auto">
+              <div className="bg-white dark:bg-neutral-900 rounded-lg shadow-sm dark:shadow-gray-900/20 border overflow-clip">
+                <TopScrollContainer>
                   <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
                     <thead className="bg-gray-50 dark:bg-neutral-800">
                       <tr>
@@ -661,7 +662,7 @@ export default function LaborConsultantCertificatesPage() {
                       )}
                     </tbody>
                   </table>
-                </div>
+                </TopScrollContainer>
               </div>
             </>
           )}

@@ -61,6 +61,8 @@ export default function VideoPlayerPage() {
   const videoId = parseInt(params.videoId as string);
   // 自動再生遷移（前の動画の完了から遷移してきた場合）
   const autoStart = searchParams.get('autoplay') === '1';
+  // 添削の「見直すとよい場面」から開いたときの再生開始位置（秒）。視聴済みの動画だけで使う
+  const sceneStartAt = Math.max(0, Number(searchParams.get('t')) || 0);
 
   const [course, setCourse] = useState<Course | null>(null);
   const [video, setVideo] = useState<Video | null>(null);
@@ -1177,6 +1179,7 @@ export default function VideoPlayerPage() {
               showViewingNotice={course?.show_viewing_notice !== false} // コース設定で注意事項ポップアップのON/OFF
               autoStart={autoStart}
               posterUrl={(course?.video_thumbnails_enabled && video.thumbnail_url) || undefined}
+              completedStartAt={sceneStartAt}
             />
             )}
 

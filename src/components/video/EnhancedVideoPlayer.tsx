@@ -33,6 +33,8 @@ interface EnhancedVideoPlayerProps {
   autoStart?: boolean;
   /** 再生前に出す画像（コースで「動画ごとのサムネイル」が ON のときの videos.thumbnail_url） */
   posterUrl?: string;
+  /** 視聴済みの動画をこの秒から再生する（添削の「見直すとよい場面」から開いたとき）。未視聴の動画では使わない */
+  completedStartAt?: number;
 }
 
 export function EnhancedVideoPlayer({
@@ -50,7 +52,8 @@ export function EnhancedVideoPlayer({
   isCompleted = false,
   showViewingNotice = true,
   autoStart = false,
-  posterUrl
+  posterUrl,
+  completedStartAt = 0
 }: EnhancedVideoPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -501,9 +504,11 @@ export function EnhancedVideoPlayer({
         setMaxWatchedTime(startPosition);
         console.log('[VideoPlayer] 続きから再生:', startPosition, '秒から開始');
       } else if (isCompleted) {
-        // 完了済みの場合は最初から
-        videoRef.current.currentTime = 0;
-        setCurrentTime(0);
+        // 完了済みの場合は最初から（添削の「見直すとよい場面」から開いたときはその時刻から）
+        const startAt =
+          completedStartAt > 0 && completedStartAt < videoDuration - 1 ? completedStartAt : 0;
+        videoRef.current.currentTime = startAt;
+        setCurrentTime(startAt);
         console.log('[VideoPlayer] 完了済みのため最初から再生');
       } else {
         console.log('[VideoPlayer] 最初から再生');

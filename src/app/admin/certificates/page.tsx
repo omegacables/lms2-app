@@ -23,6 +23,7 @@ import {
   PencilIcon,
   XMarkIcon
 } from '@heroicons/react/24/outline';
+import { TopScrollContainer } from '@/components/table/TopScrollContainer';
 
 interface Certificate {
   id: string;
@@ -990,7 +991,7 @@ export default function CertificatesManagement() {
                 証明書一覧 ({filteredCertificates.length}件)
               </h2>
             </div>
-            <div className="overflow-x-auto">
+            <TopScrollContainer>
               <table className="min-w-full divide-y divide-gray-200">
                 <thead className="bg-gray-50 dark:bg-black">
                   <tr>
@@ -1156,7 +1157,7 @@ export default function CertificatesManagement() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TopScrollContainer>
 
             {filteredCertificates.length === 0 && (
               <div className="text-center py-12">

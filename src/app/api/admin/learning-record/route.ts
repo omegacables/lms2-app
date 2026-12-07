@@ -6,6 +6,7 @@ import { aiInstructorLabel, isAutoOrigin, reviewSignature } from '@/lib/quiz/aiI
 import { consultantCompanyScope, inScope } from '@/lib/auth/consultantScope';
 import { exceptionFromRow, scheduleFromRow, scheduleSummary } from '@/lib/records/workSchedule';
 import { createAnswerDateResolver } from '@/lib/records/answerDates';
+import { DISPLAY_CHOICE_COUNT, shownPatternIndexes } from '@/lib/quiz/choiceSets';
 import type { CompanyTrainingPeriod } from '@/lib/companies/companySettings';
 
 export const runtime = 'nodejs';
@@ -196,6 +197,10 @@ export async function GET(request: NextRequest) {
         autoReviewer = rp?.display_name || rp?.email || null;
       }
       const autoMarks: any[] = autoReady && Array.isArray(autoRow.question_reviews) ? autoRow.question_reviews : [];
+      // パターンが5つ以上ある設問は、受験ごとに4つだけ出している。記録にはこの人に出したパターンだけを載せる
+      // （出したセットが見つからないときは元の4つ）
+      const manyPatterns = (questions || []).some((q) => Array.isArray(q.choices) && q.choices.length > DISPLAY_CHOICE_COUNT);
+      const shown = manyPatterns ? await shownPatternIndexes(admin, userId, quiz.id) : new Map<number, number[]>();
 
       choiceQuizzes.push({
         title: quiz.title,
@@ -214,9 +219,15 @@ export async function GET(request: NextRequest) {
           const choices: string[] = Array.isArray(q.choices) ? (q.choices as string[]) : [];
           const qAttempts = (attempts || []).filter((a) => a.question_id === q.id);
           const mark = autoMarks.find((m) => Number(m.question_id) === q.id);
+          const listed =
+            choices.length > DISPLAY_CHOICE_COUNT
+              ? (shown.get(q.id) ?? Array.from({ length: DISPLAY_CHOICE_COUNT }, (_, i) => i))
+                  .filter((i) => i < choices.length)
+                  .map((i) => choices[i])
+              : choices;
           return {
             question_text: q.question_text,
-            choices,
+            choices: listed,
             explanation: q.explanation || '',
             auto_mark: mark ? { comment: mark.comment ?? null, markup: Array.isArray(mark.markup) ? mark.markup : null } : null,
             attempts: qAttempts.map((a) => ({

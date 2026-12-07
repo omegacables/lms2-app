@@ -81,7 +81,7 @@ export async function POST(request: NextRequest) {
     console.log(`  コースID: ${courseId}`);
 
     // 修了要件チェック＋証明書発行は共通ヘルパーに集約
-    //（通常コース＝全動画完了 / 通信制コース＝加えて全テスト通過＋添削合格）
+    //（通常コース＝全動画完了 / 通信制コース＝加えて全テストに回答・最終テストを提出）
     const result = await issueCertificateIfEligible(supabaseAdmin, userId, Number(courseId));
 
     if (!result.ok) {

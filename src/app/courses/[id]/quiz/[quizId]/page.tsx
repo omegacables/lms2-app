@@ -9,11 +9,13 @@ import { Button } from '@/components/ui/Button';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { RedPenView } from '@/components/quiz/RedPenView';
 import { AutoQuestionReview, AutoReviewSummary, type AutoReviewData } from '@/components/quiz/AutoReview';
+import { VideoRefList } from '@/components/quiz/VideoRefList';
+import type { VideoRef } from '@/lib/quiz/videoScenes';
 import { supabase } from '@/lib/database/supabase';
 import type { RedPenSegment } from '@/lib/quiz/redpen';
 import { fetchLearningPathSteps, findNextStep, isFinalTest, stepHref } from '@/lib/quiz/nextStep';
 import { checkAndGenerateCertificate } from '@/lib/certificate/autoGenerateCertificate';
-import { CheckCircleIcon, XCircleIcon, ClockIcon } from '@heroicons/react/24/solid';
+import { CheckCircleIcon, ClockIcon } from '@heroicons/react/24/solid';
 
 interface StudentQuestion {
   id: number;
@@ -47,6 +49,8 @@ interface QuestionReview {
   is_correct: boolean | null;
   comment: string | null;
   markup?: RedPenSegment[] | null;
+  /** 動画で見直すとよい場面 */
+  video_refs?: VideoRef[] | null;
 }
 interface ReviewInfo {
   result: 'passed' | 'needs_revision';
@@ -263,7 +267,7 @@ export default function QuizPage() {
 
   // 提出（添削依頼）
   const submitForReview = async () => {
-    if (!confirm('回答を提出して添削を依頼します。提出後は添削が返るまで変更できません。よろしいですか？')) return;
+    if (!confirm('回答を提出します。提出は1回だけで、提出後は回答を変更できません。よろしいですか？')) return;
     setSubmitting(true);
     try {
       const res = await fetch(`/api/quizzes/${quizId}/submit`, {
@@ -305,8 +309,8 @@ export default function QuizPage() {
     }
     if (submissionStatus === 'needs_revision') {
       return (
-        <span className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded bg-red-100 text-red-700">
-          <XCircleIcon className="w-4 h-4" /> 要再提出
+        <span className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded bg-amber-100 text-amber-800">
+          <CheckCircleIcon className="w-4 h-4" /> 添削返却済み
         </span>
       );
     }
@@ -394,7 +398,7 @@ export default function QuizPage() {
               </div>
               <p className="text-sm text-gray-500 mb-6">
                 {reviewMode
-                  ? `全${questions.length}問。回答を選んで提出すると、講師が添削して返却します（1分ほどかかります）。添削結果はこの画面と課題ページで確認できます。`
+                  ? `全${questions.length}問。回答を選んで提出すると、このテストは完了です（再提出はありません）。講師の添削は1分ほどで返却され、この画面と課題ページで確認できます。`
                   : `全${questions.length}問。すべての問題に回答すると次のステップに進めます。`}
                 {generated && ' 回答の文章は受験のたびに変わるので、内容をよく読んで選んでください。'}
               </p>
@@ -412,10 +416,10 @@ export default function QuizPage() {
               {/* 添削結果（全体） */}
               {reviewMode && review && (
                 <div className={`mb-6 p-4 rounded-lg border text-sm ${
-                  review.result === 'passed' ? 'border-green-300 bg-green-50 text-green-800' : 'border-red-300 bg-red-50 text-red-800'
+                  review.result === 'passed' ? 'border-green-300 bg-green-50 text-green-800' : 'border-amber-300 bg-amber-50 text-amber-900'
                 }`}>
                   <div className="font-medium mb-1">
-                    添削結果: {review.result === 'passed' ? '合格' : '要再提出'}
+                    添削結果: {review.result === 'passed' ? '合格' : '復習ポイントあり'}
                     <span className="ml-2 text-xs text-gray-500">{new Date(review.reviewed_at).toLocaleString('ja-JP')}</span>
                   </div>
                   {review.comment && (
@@ -471,13 +475,20 @@ export default function QuizPage() {
 
                       {/* 自動添削（AI の赤ペン・コメント） */}
                       {answeredLocked && autoReview && (
-                        <AutoQuestionReview data={autoReview} questionId={q.id} fallbackText={generated ? q.my_answer?.answer_text : null} />
+                        <AutoQuestionReview
+                          data={autoReview}
+                          questionId={q.id}
+                          fallbackText={generated ? q.my_answer?.answer_text : null}
+                          courseId={courseId}
+                        />
                       )}
 
                       {/* 講師による設問ごとのコメント */}
                       {reviewMode && qr?.comment && (
                         <div className="mt-3 text-sm text-gray-600 dark:text-gray-300 whitespace-pre-wrap">添削: {qr.comment}</div>
                       )}
+                      {/* 動画で見直すとよい場面 */}
+                      {reviewMode && <VideoRefList refs={qr?.video_refs} courseId={courseId} />}
                     </div>
                   );
                 })}
@@ -496,7 +507,7 @@ export default function QuizPage() {
                   {finishedMessage
                     ? finishedMessage
                     : reviewMode
-                    ? 'このテストは合格です。'
+                    ? 'このテストは提出済みです。'
                     : justAnswered
                     ? '回答を送信しました。次のステップに進めます。'
                     : '回答済みです。次のステップに進めます。'}
@@ -519,9 +530,9 @@ export default function QuizPage() {
                   {canSubmit && (
                     <div className="mt-6 flex flex-col items-end gap-2">
                       <Button onClick={submitForReview} loading={submitting} disabled={!allAnswered}>
-                        {submissionStatus === 'needs_revision' ? '修正して再提出する' : '提出して添削を依頼する'}
+                        提出して添削を依頼する
                       </Button>
-                      <p className="text-xs text-gray-500">提出後は添削が返るまで回答を変更できません。</p>
+                      <p className="text-xs text-gray-500">提出は1回だけです。提出後は回答を変更できません。</p>
                     </div>
                   )}
                   {submissionStatus === 'under_review' && !justSubmitted && (

@@ -9,12 +9,20 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { aiGenerateJSON } from '@/lib/ai/llm';
 import { draftRedPen } from '@/lib/quiz/redpenDraft';
 import type { RedPenSegment } from '@/lib/quiz/redpen';
+import { loadSceneCandidates, type VideoRef } from '@/lib/quiz/videoScenes';
 
 export interface SubmissionReviewDraft {
   comment: string;
   explanation: string;
   result: 'passed' | 'needs_revision';
-  question_reviews: { question_id: number; is_correct: null; comment: string; markup: RedPenSegment[] | null }[];
+  question_reviews: {
+    question_id: number;
+    is_correct: null;
+    comment: string;
+    markup: RedPenSegment[] | null;
+    /** 見直すとよい動画の場面（動画の場面が登録されているときだけ） */
+    video_refs?: VideoRef[] | null;
+  }[];
 }
 
 export class ReviewDraftError extends Error {
@@ -30,7 +38,7 @@ export async function draftSubmissionReview(
 ): Promise<SubmissionReviewDraft> {
   const { data: quiz } = await admin
     .from('quizzes')
-    .select('id, course_id, title, quiz_type, grading_mode')
+    .select('id, course_id, title, quiz_type, grading_mode, after_video_id')
     .eq('id', quizId)
     .single();
   if (!quiz || (quiz.quiz_type !== 'essay' && quiz.grading_mode !== 'review')) {
@@ -78,6 +86,9 @@ export async function draftSubmissionReview(
 
   const header = `コース名: ${course?.title || ''}\nテスト名: ${quiz.title}`;
 
+  // 見直す場面の候補（最終テストはコースのすべての動画の場面。未登録なら空）
+  const scenes = await loadSceneCandidates(admin, quiz);
+
   // --- 設問ごとの赤ペン ---
   const redPenFor = async (t: (typeof targets)[number]) => {
     const d = await draftRedPen({
@@ -89,8 +100,15 @@ export async function draftSubmissionReview(
       explanation: t.q.explanation,
       knownCorrect: t.knownCorrect,
       autoFeedback: true,
+      scenes,
     });
-    return { question_id: t.q.id, is_correct: null, comment: d.summary, markup: d.markup };
+    return {
+      question_id: t.q.id,
+      is_correct: null,
+      comment: d.summary,
+      markup: d.markup,
+      video_refs: d.video_refs.length > 0 ? d.video_refs : null,
+    };
   };
 
   // --- 全体の添削コメント・解説・合否 ---

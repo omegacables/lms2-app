@@ -288,7 +288,11 @@ export default function AdminQuizzesPage() {
     if (!res.ok) { alert(json.error || '取得に失敗しました'); return; }
     const drafts: QuestionDraft[] = (json.questions || []).map((qq: any) => ({
       question_text: qq.question_text || '',
-      choices: q.quiz_type === 'choice' ? [...(qq.choices || []), '', '', '', ''].slice(0, 4) : [],
+      // 回答パターンは4つより多いことがある（受験ごとに4つを選んで出す）。読み込みで切り捨てない
+      choices:
+        q.quiz_type === 'choice'
+          ? [...(qq.choices || []), ...Array(Math.max(0, 4 - (qq.choices || []).length)).fill('')]
+          : [],
       correct_index: qq.correct_index,
       explanation: qq.explanation || '',
     }));
@@ -310,12 +314,20 @@ export default function AdminQuizzesPage() {
     if (!editingQuiz) return;
     setSavingQuestions(true);
     const payload = {
-      questions: questionDrafts.map((d) => ({
-        question_text: d.question_text,
-        choices: editingQuiz.quiz_type === 'choice' ? d.choices.filter((c) => c.trim() !== '') : [],
-        correct_index: editingQuiz.quiz_type === 'choice' ? d.correct_index : null,
-        explanation: d.explanation,
-      })),
+      questions: questionDrafts.map((d) => {
+        if (editingQuiz.quiz_type !== 'choice') {
+          return { question_text: d.question_text, choices: [], correct_index: null, explanation: d.explanation };
+        }
+        // 空欄を除くと番号がずれるので、正答の番号も詰め直す
+        const kept = d.choices.map((c, i) => ({ c, i })).filter((x) => x.c.trim() !== '');
+        const correct = kept.findIndex((x) => x.i === d.correct_index);
+        return {
+          question_text: d.question_text,
+          choices: kept.map((x) => x.c),
+          correct_index: correct >= 0 ? correct : null,
+          explanation: d.explanation,
+        };
+      }),
     };
     const res = await fetch(`/api/admin/quizzes/${editingQuiz.id}/questions`, {
       method: 'PUT',
@@ -947,7 +959,25 @@ export default function AdminQuizzesPage() {
                               }} />
                           </div>
                         ))}
-                        <p className="text-xs text-gray-400">左のラジオボタンで正答を選択（受講者には正誤を表示しません）</p>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <button
+                            type="button"
+                            className="text-xs text-blue-600 hover:underline"
+                            onClick={() => {
+                              const next = [...questionDrafts];
+                              next[qi] = { ...d, choices: [...d.choices, ''] };
+                              setQuestionDrafts(next);
+                            }}
+                          >
+                            ＋ {editingQuiz.answer_style === 'generated' ? '回答パターン' : '選択肢'}を追加
+                          </button>
+                          <p className="text-xs text-gray-400">
+                            左のラジオボタンで正答を選択（受講者には正誤を表示しません）
+                            {editingQuiz.answer_style === 'generated' && d.choices.filter((c) => c.trim()).length > 4
+                              ? `。パターンが${d.choices.filter((c) => c.trim()).length}個あるので、受験ごとに正答＋ほか3つを選んで出します`
+                              : ''}
+                          </p>
+                        </div>
                       </div>
                     )}
 

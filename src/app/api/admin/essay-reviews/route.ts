@@ -5,6 +5,7 @@ import { createAdminSupabaseClient } from '@/lib/database/supabase';
 import { notifyUsers } from '@/lib/notify';
 import { issueCertificateIfEligible } from '@/lib/certificate/issue';
 import { normalizeMarkup } from '@/lib/quiz/redpen';
+import { normalizeVideoRefs } from '@/lib/quiz/videoScenes';
 
 export const runtime = 'nodejs';
 
@@ -232,6 +233,8 @@ export async function POST(request: NextRequest) {
         is_correct: null,
         comment: r.comment ? String(r.comment) : null,
         markup,
+        // 動画で見直すとよい場面（AI 下書き・自動添削のものを引き継ぐ）
+        video_refs: normalizeVideoRefs(r.video_refs),
       };
     });
 
@@ -280,11 +283,12 @@ export async function POST(request: NextRequest) {
 
   // 受講者へ通知（自動添削を同じ合否のまま確認しただけのときは通知しない）
   if (!confirmOf || confirmOf.result !== result) await notifyUsers(admin, [user_id], {
-    title: result === 'passed' ? 'テストに合格しました' : 'テストの再提出のお願い',
+    // 再提出は求めない（2026-12-07）。直したい点があるときも、コメントと復習する動画の場面を確認してもらう
+    title: result === 'passed' ? 'テストに合格しました' : 'テストの添削が返却されました',
     message:
       result === 'passed'
         ? `「${quiz.title}」の添削が完了し、合格となりました。課題ページで確認できます。`
-        : `「${quiz.title}」の添削が完了しました。課題ページでコメントを確認して再提出してください。`,
+        : `「${quiz.title}」の添削が完了しました。課題ページでコメントと復習ポイントを確認してください。`,
     type: 'essay_review',
     related_type: 'quiz',
     related_id: Number(quiz_id),

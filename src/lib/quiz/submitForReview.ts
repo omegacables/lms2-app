@@ -4,7 +4,8 @@
 // 方針:
 //  * quiz_attempts は追記のみ。再提出は attempt_no を増やして新規行を追加する。
 //  * 選択式でもここでは採点しない（is_correct は NULL のまま）。添削は提出後に自動で行う（autoFinalReview.ts）。
-//  * 提出後は添削が返るまで再提出不可。'needs_revision' が返ったときのみ再提出できる。
+//  * 提出は1回だけ（2026-12-07 仕様変更：最終テストは回答した時点で修了とし、再提出は求めない）。
+//    以前は 'needs_revision' が返ったときだけ再提出できた。
 //  * 回答文生成（answer_style='generated'）では selected_index は表示位置。提示セットでパターンに変換し、
 //    選んだ回答文を answer_text に保存する。
 
@@ -63,22 +64,8 @@ export async function submitForReview(
     .eq('user_id', userId);
   const hasSubmission = (attempts || []).length > 0;
 
-  const { data: reviews } = await admin
-    .from('essay_reviews')
-    .select('result, reviewed_at')
-    .eq('quiz_id', quizId)
-    .eq('user_id', userId)
-    .order('reviewed_at', { ascending: false });
-  const latestReview = reviews && reviews.length > 0 ? reviews[0] : null;
-
   if (hasSubmission) {
-    if (!latestReview) {
-      return { status: 409, body: { error: '添削中のため再提出できません' } };
-    }
-    if (latestReview.result === 'passed') {
-      return { status: 409, body: { error: 'このテストは合格済みです' } };
-    }
-    // needs_revision の場合のみ再提出を許可
+    return { status: 409, body: { error: 'このテストは提出済みです' } };
   }
 
   if (!Array.isArray(answers) || answers.length === 0) {
@@ -192,5 +179,5 @@ export async function submitForReview(
     related_id: quizId,
   });
 
-  return { status: 200, body: { success: true } };
+  return { status: 200, body: { success: true, course_id: quiz.course_id } };
 }

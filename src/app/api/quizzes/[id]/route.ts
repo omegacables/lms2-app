@@ -52,7 +52,7 @@ export async function GET(
   // 設問（explanation は回答文生成にだけ使い、受講者には返さない）
   const { data: questions } = await admin
     .from('quiz_questions')
-    .select('id, question_text, choices, explanation, sort_order')
+    .select('id, question_text, choices, explanation, sort_order, correct_index')
     .eq('quiz_id', quizId)
     .order('sort_order', { ascending: true })
     .order('id', { ascending: true });
@@ -120,7 +120,8 @@ export async function GET(
     }
   }
 
-  const canSubmit = reviewMode && (submissionStatus === 'not_submitted' || submissionStatus === 'needs_revision');
+  // 提出は1回だけ（最終テストは提出した時点で修了。再提出は求めない：2026-12-07）
+  const canSubmit = reviewMode && submissionStatus === 'not_submitted';
 
   // 小テストの自動添削（AI の赤ペン・コメント。署名は「講師　担当講師の名前」）
   const autoReview = !reviewMode && quiz.quiz_type === 'choice' ? await loadAutoReviewView(admin, quizId, user.id) : null;
@@ -145,6 +146,8 @@ export async function GET(
             question_text: q.question_text,
             choices: Array.isArray(q.choices) ? (q.choices as string[]) : [],
             explanation: q.explanation,
+            // パターンが5つ以上ある設問は、正答パターン＋ほか3つを選んで出す（正答は受講者には返さない）
+            correct_index: q.correct_index ?? null,
           }))
         );
         choiceSetId = set.id;
@@ -196,7 +199,7 @@ export async function GET(
     // 提出制テストのみ意味を持つ
     review_mode: reviewMode,
     submission_status: submissionStatus,
-    // 未提出 or 要再提出のときだけ回答を編集・提出できる
+    // 未提出のときだけ回答を編集・提出できる
     can_submit: canSubmit,
     review,
     auto_review: autoReview,

@@ -4,6 +4,7 @@ import { createAdminSupabaseClient } from '@/lib/database/supabase';
 import { computeGateState } from '@/lib/quiz/gating';
 import { reviewerNames, toAutoReviewView } from '@/lib/quiz/autoReview';
 import { reviewDisplayName, reviewSignature } from '@/lib/quiz/aiInstructors';
+import { normalizeVideoRefs, type VideoRef } from '@/lib/quiz/videoScenes';
 
 export const runtime = 'nodejs';
 
@@ -93,7 +94,8 @@ export async function GET(request: NextRequest) {
           return {
             question_id: q.id,
             question_text: q.question_text,
-            choices,
+            // 画面では使わない。回答パターン（受講者に出していないものも含む）は受講者に渡さない
+            choices: [],
             selected_index: a?.selected_index ?? null,
             selected_text:
               a?.answer_text ||
@@ -157,13 +159,14 @@ export async function GET(request: NextRequest) {
         reviewerName = rp?.display_name || rp?.email || null;
       }
       // 設問ごとの添削（コメント・赤ペン。正誤は表示しない仕様のため扱わない）
-      const questionReviewMap = new Map<number, { comment: string | null; markup: any[] | null }>();
+      const questionReviewMap = new Map<number, { comment: string | null; markup: any[] | null; video_refs: VideoRef[] | null }>();
       if (latestReview && Array.isArray(latestReview.question_reviews)) {
         (latestReview.question_reviews as any[]).forEach((r) => {
           if (r && r.question_id !== undefined) {
             questionReviewMap.set(Number(r.question_id), {
               comment: r.comment ?? null,
               markup: Array.isArray(r.markup) ? r.markup : null,
+              video_refs: normalizeVideoRefs(r.video_refs),
             });
           }
         });
@@ -209,6 +212,8 @@ export async function GET(request: NextRequest) {
             // 指導者が付けた個別コメント・赤ペン
             review_comment: qr?.comment ?? null,
             review_markup: qr?.markup ?? null,
+            // 動画で見直すとよい場面
+            review_video_refs: qr?.video_refs ?? null,
           };
         }),
         review: latestReview
@@ -223,8 +228,8 @@ export async function GET(request: NextRequest) {
               auto_reviewed: !!latestReview.auto_reviewed,
             }
           : null,
-        // 再提出可能か（未提出 or 要再提出）
-        can_submit: unlocked && (status === 'not_submitted' || status === 'needs_revision'),
+        // 提出できるか（未提出のときだけ。再提出は求めない：2026-12-07）
+        can_submit: unlocked && status === 'not_submitted',
       });
     }
   }

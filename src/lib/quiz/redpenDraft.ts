@@ -3,6 +3,7 @@
 
 import { aiGenerateJSON } from '@/lib/ai/llm';
 import { normalizeMarkup, type RedPenSegment } from '@/lib/quiz/redpen';
+import { resolveSceneRefs, scenesPromptBlock, type SceneCandidate, type VideoRef } from '@/lib/quiz/videoScenes';
 
 export interface RedPenDraftInput {
   courseTitle: string;
@@ -17,12 +18,16 @@ export interface RedPenDraftInput {
   knownCorrect: boolean | null;
   /** 小テストの自動添削（受講者にそのまま表示する）。「正解」「不正解」という判定の言葉を使わせない */
   autoFeedback?: boolean;
+  /** 見直す場面の候補（動画の場面の目次）。空なら場面の案内は作らない */
+  scenes?: SceneCandidate[];
 }
 
 export interface RedPenDraft {
   markup: RedPenSegment[] | null;
   summary: string;
   is_correct: boolean | null;
+  /** 見直すとよい動画の場面（1〜2件。候補が無いときは空） */
+  video_refs: VideoRef[];
 }
 
 /** 小テストの自動添削で足すルール（受講者にそのまま届くため、判定の言葉を使わない） */
@@ -41,6 +46,19 @@ export function buildRedPenPrompt(i: RedPenDraftInput): string {
     .filter(Boolean)
     .join('\n');
 
+  const scenes = i.scenes && i.scenes.length > 0 ? scenesPromptBlock(i.scenes) : '';
+  const sceneRule = scenes
+    ? `
+見直す場面の案内:
+- 下の「動画の場面の一覧」から、この設問の要点（とくに回答文で不足・誤りがある点）を説明している場面を1〜2個選び、review_scenes に番号（id）で入れる。
+- 各場面に note（その場面で何を確認するとよいかを40〜80字で。時刻や動画名は書かない）を付ける。
+- 一覧に無い場面や時刻を作らない。合う場面が無ければ review_scenes は空配列にする。
+動画の場面の一覧:
+${scenes}
+`
+    : '';
+  const sceneJson = scenes ? ',"review_scenes":[{"id":"S1","note":"..."}]' : '';
+
   return `あなたは企業研修のベテラン講師です。受講者が提出した回答文を、赤ペンで添削してください。
 
 ${context}
@@ -56,14 +74,14 @@ ${context}
 - 内容が正しい場合は、修正は0〜2か所の軽い補強にとどめ、良い点を note で具体的に評価する。
 - 内容が誤っている場合は、誤りの中心となる部分を正しい考え方に直し、2〜4か所に note を付ける。
 - note や summary に文字数の注記、署名、講師名は書かない。
-${i.autoFeedback ? AUTO_FEEDBACK_RULE : ''}
+${i.autoFeedback ? AUTO_FEEDBACK_RULE : ''}${sceneRule}
 次のJSONのみを出力してください:
-{"segments":[{"type":"keep","text":"..."},{"type":"del","text":"...","note":"..."},{"type":"ins","text":"..."}],"summary":"この設問への総評（80〜160字）","is_correct":true}`;
+{"segments":[{"type":"keep","text":"..."},{"type":"del","text":"...","note":"..."},{"type":"ins","text":"..."}],"summary":"この設問への総評（80〜160字）","is_correct":true${sceneJson}}`;
 }
 
 /** 区切りが回答文と一致しない場合は1回だけ作り直し、それでも駄目なら markup なしで返す */
 export async function draftRedPen(i: RedPenDraftInput): Promise<RedPenDraft> {
-  if (!i.answerText.trim()) return { markup: null, summary: '', is_correct: i.knownCorrect };
+  if (!i.answerText.trim()) return { markup: null, summary: '', is_correct: i.knownCorrect, video_refs: [] };
 
   const prompt = buildRedPenPrompt(i);
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -76,10 +94,11 @@ export async function draftRedPen(i: RedPenDraftInput): Promise<RedPenDraft> {
         summary: String(out?.summary || ''),
         // 選択式は内容の正誤が決まっているのでそれを使う。記述式は AI の判断を初期値にする
         is_correct: i.knownCorrect !== null ? i.knownCorrect : typeof out?.is_correct === 'boolean' ? out.is_correct : null,
+        video_refs: resolveSceneRefs(i.scenes || [], out?.review_scenes),
       };
     } catch (e) {
       console.error(`[redpenDraft] 赤ペン生成に失敗 (try ${attempt + 1}):`, e);
     }
   }
-  return { markup: null, summary: '', is_correct: i.knownCorrect };
+  return { markup: null, summary: '', is_correct: i.knownCorrect, video_refs: [] };
 }

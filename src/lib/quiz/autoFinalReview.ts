@@ -2,7 +2,7 @@
 //
 // 受講者が提出すると、AI が赤ペン・講評・全体コメント・解説と合否（合格／要再提出）を作成し、
 // 添削（essay_reviews）として自動で返却する。署名は「講師　{担当講師の名前}」（auto_reviewed=true、reviewer_id は持たない）。
-// 合格なら修了要件を満たしていれば修了証を発行する（講師が返却した場合と同じ）。
+// 修了証は提出した時点で発行する（/api/quizzes/[id]/submit）。ここでの発行は取りこぼしの保険（冪等）。
 // 作成に失敗したときは添削待ちのまま残り、講師が添削画面から返却できる。
 
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -81,11 +81,12 @@ export async function generateFinalAutoReview(
 
     const signature = aiInstructorLabel(instructor?.name);
     await notifyUsers(admin, [userId], {
-      title: draft.result === 'passed' ? 'テストに合格しました' : 'テストの再提出のお願い',
+      // 再提出は求めない（2026-12-07）。修了証は提出した時点で発行済み
+      title: draft.result === 'passed' ? 'テストに合格しました' : 'テストの添削が返却されました',
       message:
         draft.result === 'passed'
           ? `「${quiz.title}」の添削（${signature}）が返却され、合格となりました。課題ページで確認できます。`
-          : `「${quiz.title}」の添削（${signature}）が返却されました。課題ページでコメントを確認して再提出してください。`,
+          : `「${quiz.title}」の添削（${signature}）が返却されました。課題ページでコメントと復習ポイントを確認してください。`,
       type: 'essay_review',
       related_type: 'quiz',
       related_id: quizId,
